@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Piezas · control de prefabricados</title>
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">P</span>
+        <div>
+          <strong>Piezas</strong>
+          <small>control de prefabricados</small>
+        </div>
+      </div>
+
+      <div class="crumbs" id="crumbs"></div>
+
+      <div class="top-actions">
+        <button id="btn-duplicates" class="btn ghost" type="button">Repetidas</button>
+        <button id="btn-export" class="btn ghost" type="button">Exportar</button>
+        <button id="btn-import" class="btn ghost" type="button">Importar</button>
+        <button id="btn-demo" class="btn ghost" type="button">Ejemplo</button>
+        <span id="save-state" class="save-state">Guardado</span>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <span>Estructura</span>
+          <button id="btn-add-edificio" class="icon-btn" type="button" title="Nuevo edificio / cuerpo">+</button>
+        </div>
+        <div id="tree" class="tree"></div>
+        <div class="sidebar-foot">
+          <button id="btn-help" class="btn subtle" type="button">Guía rápida</button>
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="canvas-shell" id="canvas-shell">
+          <canvas id="view"></canvas>
+          <div id="marker-layer" class="marker-layer"></div>
+
+          <div class="toolbar" id="toolbar">
+            <button class="tool active" type="button" data-tool="select" title="Seleccionar / mover (V)">
+              <b class="ico">↖</b><span class="lbl">Seleccionar</span>
+            </button>
+            <button class="tool" type="button" data-tool="polygon" title="Dibujar pieza (P)">
+              <b class="ico">⬠</b><span class="lbl">Pieza</span>
+            </button>
+            <button class="tool" type="button" data-tool="calibrate" title="Calibrar escala (C)">
+              <b class="ico">↔</b><span class="lbl">Escala</span>
+            </button>
+            <div class="tool-sep"></div>
+            <button class="tool accent" type="button" id="btn-detect" title="Detectar piezas">
+              <b class="ico">✦</b><span class="lbl">Detectar</span>
+            </button>
+            <div class="tool-sep"></div>
+            <button class="tool" type="button" id="btn-fit" title="Ajustar a pantalla (F)">
+              <b class="ico">⤢</b><span class="lbl">Ajustar</span>
+            </button>
+            <button class="tool" type="button" id="btn-zoom-in" title="Acercar">＋</button>
+            <button class="tool" type="button" id="btn-zoom-out" title="Alejar">－</button>
+          </div>
+
+          <div class="minimap" id="minimap" title="Ubicación en la planta esquemática">
+            <div class="minimap-head">
+              <span>Planta esquemática</span>
+              <div class="mini-actions">
+                <button id="btn-cue" class="mini-btn" type="button">Ubicar</button>
+                <button id="btn-minimap-toggle" class="mini-btn" type="button" title="Mostrar u ocultar la planta">−</button>
+              </div>
+            </div>
+            <canvas id="minimap-canvas"></canvas>
+            <div class="minimap-empty" id="minimap-empty">Sin planta asignada</div>
+          </div>
+
+          <div class="canvas-empty show" id="canvas-empty">
+            <div class="empty-card">
+              <h2>Empieza con un croquis</h2>
+              <p>La app guarda todo en este equipo. Crea un edificio, agrega una planta y sube el croquis de localización.</p>
+              <button id="btn-empty-demo" class="btn primary" type="button">Cargar ejemplo</button>
+              <button id="btn-empty-new" class="btn" type="button">Nuevo edificio</button>
+            </div>
+          </div>
+
+          <div class="canvas-badge" id="canvas-badge"></div>
+        </div>
+
+        <div class="tray" id="tray">
+          <div class="tray-head">
+            <div class="tray-tabs">
+              <button class="tab active" data-tray="pending" type="button">Bandeja <span id="count-pending">0</span></button>
+              <button class="tab" data-tray="placed" type="button">Colocadas <span id="count-placed">0</span></button>
+              <button class="tab" data-tray="all" type="button">Todas <span id="count-all">0</span></button>
+            </div>
+            <div class="tray-hint">Arrastra una miniatura al croquis para registrarla</div>
+          </div>
+          <div class="tray-list" id="tray-list"></div>
+        </div>
+      </main>
+
+      <aside class="inspector" id="inspector"></aside>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root"></div>
+
+  <input type="file" id="file-import" accept="application/json,.json" hidden>
+  <input type="file" id="file-croquis" accept="image/*" hidden>
+  <input type="file" id="file-planta" accept="image/*" hidden>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
