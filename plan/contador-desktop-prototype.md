@@ -21,7 +21,7 @@ No forman parte de este plan y no se usan como referencia para implementar:
 2. Implementar **un hito por vez**, en orden. No avanzar al siguiente hasta cumplir su lista "Terminado cuando".
 3. Al terminar cada hito, `build.bat` debe compilar sin errores y la prueba manual del hito debe funcionar.
 4. No agregar funcionalidad que no esté en este documento. Si algo no está definido o es ambiguo, preguntar antes de asumir.
-5. No modificar nada dentro de `deps/`.
+5. No modificar nada dentro de `deps/`. Sí se pueden agregar dependencias nuevas en subcarpetas propias (por ejemplo `deps/icons/`), sin tocar las existentes.
 6. Mantener el texto de la interfaz en español, con las palabras exactas de este documento (botones, avisos y guía rápida).
 7. **Unity build:** todo el código propio se compila como una única unidad de traducción: `code/contador_unity.cpp` incluye los `.cpp` propios en orden. `build.bat` nunca compila `code\*.cpp` sueltos. Las dependencias y `third_party_stb.cpp` se compilan como unidades aparte.
 8. **Capa base obligatoria:** el código propio no incluye cabeceras del CRT (`<stdio.h>`, `<stdlib.h>`, `<string.h>`, `<math.h>`, etc.) ni llama funciones de libc (`fopen`, `malloc`, `free`, `realloc`, `strcpy`, `strlen`, `memcpy`, `sprintf`, `vsnprintf`, `sscanf`, `qsort`, `assert`, etc.). Todo eso pasa por `base.h`. Las cabeceras del SO (`<windows.h>`, `<d3d11.h>`) solo se incluyen en `base_win32.cpp`, `main.cpp` y los backends de ImGui.
@@ -53,12 +53,14 @@ No usar el `clang++` que aparece en el PATH: es una compilación para ARM64 y no
 - **Build:** unity build con un `build.bat` plano, sin CMake. Ventana Win32 + DirectX 11 + ImGui.
 - **Capa base:** `base.h` declara y `base_win32.cpp` implementa todo lo que la app necesita del SO y de la biblioteca estándar: tipos base, `Arena`, memoria, texto, archivos, tiempo, debug y matemática. Para portar a otra plataforma se agrega otra implementación de `base.h` sin tocar el código de la app.
 - **Imágenes:** `stb_image.h` (un solo archivo de cabecera), con su implementación en `third_party_stb.cpp`, fuera del unity.
-- **Fuente:** la fuente por defecto de ImGui. Ya incluye los acentos del español; no cargar ninguna otra.
+- **Fuente:** la fuente por defecto de ImGui. Ya incluye los acentos del español; no cargar ninguna otra fuente de texto. La única excepción es la icon font de Material Icons, que se fusiona en la fuente base con `ImFontConfig::MergeMode` (ver `docs/ui-icons.md`).
 - **Codificación:** todos los `.cpp`/`.h` en UTF-8. El build usa `/utf-8` para que los textos con acentos se vean bien.
 
 ### Dependencia que hay que bajar
 
 `stb_image.h` **no está en el repositorio**. En el hito 1, descargarlo de `https://raw.githubusercontent.com/nothings/stb/master/stb_image.h` y guardarlo en `apps/contador-desktop/deps/stb/stb_image.h`.
+
+Iconos de la interfaz (cuando la UI los necesite): `MaterialIcons-Regular.ttf` de `https://github.com/google/material-design-icons/tree/master/font`, `IconsMaterialDesign.h` de `https://github.com/juliettef/IconFontCppHeaders` y la licencia Apache 2.0, en `apps/contador-desktop/deps/icons/`. Los nombres semánticos y su glyph están en `docs/ui-icons.md`; la UI los usa solo a través de la capa `UiIcon`.
 
 ---
 
@@ -72,6 +74,7 @@ apps/contador-desktop/
   deps/
     imgui-master/            no tocar
     stb/stb_image.h          se baja en el hito 1
+    icons/                   MaterialIcons-Regular.ttf, IconsMaterialDesign.h y LICENSE (Apache 2.0)
   build/                     salida del build (la crea build.bat)
   code/
     contador_unity.cpp       única unidad de compilación del código propio
@@ -96,6 +99,7 @@ apps/contador-desktop/
     crop.h / crop.cpp        modal de recorte al importar una imagen
     dialogs.h / dialogs.cpp  avisos, confirmaciones y diálogo de nombre
     help.h / help.cpp        guía rápida
+    ui_icons.h               capa semántica UiIcon sobre Material Icons
 ```
 
 Cada archivo se crea en el hito que lo necesita por primera vez.
@@ -127,7 +131,7 @@ cl /nologo /c /std:c++17 /EHsc /utf-8 /W3 /Zi /Od /MP ^
 
 rem Código propio: un solo TU, sin excepciones ni RTTI
 cl /nologo /c /std:c++17 /EHs-c- /GR- /utf-8 /W3 /Zi /Od ^
-  /Icode /Ideps\stb /Ideps\imgui-master ^
+  /Icode /Ideps\stb /Ideps\imgui-master /Ideps\icons ^
   /Fobuild\ /Fdbuild\ ^
   code\contador_unity.cpp
 
@@ -843,6 +847,7 @@ Los atajos del lienzo se ignoran cuando `io.WantTextInput` es verdadero (el usua
 ### Hito 6: cierre
 
 - `help.*` con la guía rápida de la sección 11.
+- `ui_icons.h` con la capa `UiIcon` y la icon font de Material Icons fusionada en la fuente base (ver `docs/ui-icons.md`). Los botones usan `UiIcon`, nunca `ICON_MD_*` directamente.
 - Revisar que los botones, los atajos y el botón desplegable coincidan con la sección 9, y que todos los textos estén en español.
 - Revisar que el código propio siga sin cabeceras ni llamadas al CRT/libc, que las dependencias sigan fuera del unity y que `build.bat` siga compilando un solo TU propio.
 - Repasar todas las listas "Terminado cuando" de los hitos 0 a 5.
