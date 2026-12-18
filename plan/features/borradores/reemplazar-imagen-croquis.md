@@ -1,8 +1,10 @@
 # Feature: reemplazar la imagen de un croquis
 
-Estado: propuesta. **No se implementa todavía.**
+Estado: borrador archivado el 2026-12-18. **No se implementa todavía.**
 
-> **Nota:** esta feature se implementa cuando esté terminada toda la funcionalidad especificada en `../contador-desktop-prototype.md` (hitos 0 a 7). No entra en el prototipo actual.
+> **Nota:** este borrador quedó de lado. El plan vigente es `../../contador-desktop-prototype.md` (versión 4), que ya no tiene croquis ni plantas; antes de retomar la feature hay que revisarla contra ese plan.
+>
+> La referencia original era la versión 3 del plan, archivada en `../../borradores/contador-desktop-prototype-v3.md` (hitos 0 a 7).
 
 Pertenece al prototipo de escritorio "contador de piezas" (C++ + ImGui). Revisa las decisiones pendientes de la última sección antes de empezar.
 
