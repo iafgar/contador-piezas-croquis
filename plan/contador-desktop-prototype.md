@@ -1,6 +1,6 @@
 # Plan: prototipo de escritorio "contador de piezas" (C++ + ImGui)
 
-Fecha: 2026-12-16. Versión 2 (revisada para implementarla con modelos livianos).
+Fecha: 2026-12-17. Versión 3 (agrega unity build, capa base sin libc en código propio y disciplina de tiempos de compilación).
 
 Reemplaza a la demo web (`apps/web-demo`). La demo ya no sirve como referencia de diseño, solo para consultar el flujo.
 
@@ -16,6 +16,11 @@ Las features futuras viven en `features/` y **no** forman parte de este plan.
 4. No agregar funcionalidad que no esté en este documento. Si algo no está definido o es ambiguo, preguntar antes de asumir.
 5. No modificar nada dentro de `deps/`.
 6. Mantener el texto de la interfaz en español, con las palabras exactas de este documento (botones, avisos y guía rápida).
+7. **Unity build:** todo el código propio se compila como una única unidad de traducción: `code/contador_unity.cpp` incluye los `.cpp` propios en orden. `build.bat` nunca compila `code\*.cpp` sueltos. Las dependencias y `third_party_stb.cpp` se compilan como unidades aparte.
+8. **Capa base obligatoria:** el código propio no incluye cabeceras del CRT (`<stdio.h>`, `<stdlib.h>`, `<string.h>`, `<math.h>`, etc.) ni llama funciones de libc (`fopen`, `malloc`, `free`, `realloc`, `strcpy`, `strlen`, `memcpy`, `sprintf`, `vsnprintf`, `sscanf`, `qsort`, `assert`, etc.). Todo eso pasa por `base.h`. Las cabeceras del SO (`<windows.h>`, `<d3d11.h>`) solo se incluyen en `base_win32.cpp`, `main.cpp` y los backends de ImGui.
+9. **Dependencias aisladas:** ImGui y stb pueden usar el CRT internamente; por ahora se permite. No se llaman funciones de libc desde el código propio y no se incluyen sus implementaciones dentro del unity.
+10. **Alcance de "sin libc":** por ahora el objetivo es evitar libc en **nuestra** codebase, no eliminar el CRT del enlace final. El ejecutable sigue enlazando el CRT para las dependencias.
+11. **Tiempo de compilación:** mantenerlo al mínimo es una regla de diseño. Por ahora no se mide ni se loguea.
 
 ---
 
@@ -38,11 +43,21 @@ No usar el `clang++` que aparece en el PATH: es una compilación para ARM64 y no
 
 ## 2. Tecnología
 
-- **Lenguaje:** C++17 estilo C, en MSVC. **Prohibido en el código propio:** STL, excepciones, RTTI, `new`/`delete` y `std::`. (ImGui se compila con `/EHsc` porque lo necesita; nuestro código no usa excepciones.)
-- **Build:** un `build.bat` plano, sin CMake. Ventana Win32 + DirectX 11 + ImGui.
-- **Imágenes:** `stb_image.h` (un solo archivo de cabecera).
+- **Lenguaje:** C++17 estilo C, en MSVC. **Prohibido en el código propio:** STL, excepciones, RTTI, `new`/`delete`, `std::` y toda función o cabecera del CRT/libc. El TU propio se compila con `/EHs-c-` y `/GR-`; ImGui se compila con `/EHsc` porque lo necesita.
+- **Build:** unity build con un `build.bat` plano, sin CMake. Ventana Win32 + DirectX 11 + ImGui.
+- **Capa base:** `base.h` declara y `base_win32.cpp` implementa todo lo que la app necesita del SO y de la biblioteca estándar: tipos base, `Arena`, memoria, texto, archivos, tiempo, debug y matemática. Para portar a otra plataforma se agrega otra implementación de `base.h` sin tocar el código de la app.
+- **Imágenes:** `stb_image.h` (un solo archivo de cabecera), con su implementación en `third_party_stb.cpp`, fuera del unity.
 - **Fuente:** la fuente por defecto de ImGui. Ya incluye los acentos del español; no cargar ninguna otra.
 - **Codificación:** todos los `.cpp`/`.h` en UTF-8. El build usa `/utf-8` para que los textos con acentos se vean bien.
+
+### Referencias de estilo
+
+El diseño sigue las ideas del software *handmade*:
+
+- **Handmade Hero (Casey Muratori):** separación entre capa de plataforma y aplicación, unity build, sin frameworks.
+- **Ryan Fleury (RAD Debugger):** *base layer* como biblioteca estándar propia (tipos, arena, texto, matemática), arenas con reserve/commit, un unity build por ejecutable.
+- **Eskil Steenberg:** huella tecnológica mínima, C simple y explícito, capa de plataforma propia (Betray) para aislar el SO.
+- **Mr. 4th / Allen Webster (4coder):** la serie *Where It Began* arranca con una base layer y capas de SO/gráficos; interfaces planas con el contexto pasado explícitamente.
 
 ### Dependencia que hay que bajar
 
@@ -62,11 +77,21 @@ apps/contador-desktop/
     stb/stb_image.h          se baja en el hito 1
   build/                     salida del build (la crea build.bat)
   code/
+    contador_unity.cpp       única unidad de compilación del código propio:
+                              incluye base_win32.cpp, los módulos .cpp y
+                              main.cpp al final (hito 0)
+    base.h                   capa base: tipos base, Arena, memoria, texto,
+                              archivos, tiempo, debug y matemática; sin
+                              cabeceras del SO ni del CRT (hito 0)
+    base_win32.cpp           implementación Win32 de base.h, incluidos los
+                              diálogos de archivo (hito 0)
+    third_party_stb.cpp      STB_IMAGE_IMPLEMENTATION; se compila aparte,
+                              fuera del unity (hito 1)
     main.cpp                 Win32 + DX11: crea la ventana y el dispositivo,
                               bucle principal, recibe archivos arrastrados
     app.h / app.cpp          estado de la interfaz y app_frame(),
                               que llama al dibujo de todos los paneles
-    foundation.h             tipos básicos, Array<T>, Arena, Handle, Pool<T>
+    foundation.h             Vec2, Rect, Handle, Array<T>, Pool<T>
     model.h / model.cpp      App global: tablas, altas, bajas en cascada,
                               validación de pieza
     images.h / images.cpp    decodificar imagen, crear y liberar textura DX11
@@ -81,8 +106,7 @@ apps/contador-desktop/
     tray.h / tray.cpp        bandeja de piezas
     locate.h / locate.cpp    modal "Ubicar en planta" y minimapa
     crop.h / crop.cpp        modal de recorte al importar una imagen
-    dialogs.h / dialogs.cpp  avisos, confirmaciones, diálogo de nombre,
-                              diálogos de archivo de Windows
+    dialogs.h / dialogs.cpp  avisos, confirmaciones y diálogo de nombre
     help.h / help.cpp        guía rápida
 ```
 
@@ -100,20 +124,48 @@ if errorlevel 1 (
   exit /b 1
 )
 if not exist build mkdir build
-cl /nologo /std:c++17 /EHsc /utf-8 /W3 /Zi /Od ^
+
+rem Dependencias y stb: unidades aparte, en paralelo, con CRT permitido
+cl /nologo /c /std:c++17 /EHsc /utf-8 /W3 /Zi /Od /MP ^
   /Icode /Ideps\stb /Ideps\imgui-master ^
-  /Fobuild\ /Fdbuild\ /Febuild\contador.exe ^
-  code\*.cpp ^
+  /Fobuild\ /Fdbuild\ ^
   deps\imgui-master\imgui.cpp ^
   deps\imgui-master\imgui_draw.cpp ^
   deps\imgui-master\imgui_tables.cpp ^
   deps\imgui-master\imgui_widgets.cpp ^
   deps\imgui-master\backends\imgui_impl_win32.cpp ^
   deps\imgui-master\backends\imgui_impl_dx11.cpp ^
-  /link user32.lib gdi32.lib comdlg32.lib shell32.lib ole32.lib d3d11.lib dxgi.lib d3dcompiler.lib
+  code\third_party_stb.cpp
+
+rem Código propio: un solo TU, sin excepciones ni RTTI
+cl /nologo /c /std:c++17 /EHs-c- /GR- /utf-8 /W3 /Zi /Od ^
+  /Icode /Ideps\stb /Ideps\imgui-master ^
+  /Fobuild\ /Fdbuild\ ^
+  code\contador_unity.cpp
+
+link /nologo /DEBUG /OUT:build\contador.exe /PDB:build\contador.pdb ^
+  build\*.obj ^
+  user32.lib gdi32.lib comdlg32.lib shell32.lib ole32.lib d3d11.lib dxgi.lib d3dcompiler.lib
 ```
 
-Resultado: `build\contador.exe`. Este script todavía no se ejecutó tal cual; el hito 0 consiste en ejecutarlo y corregir lo que haga falta.
+Resultado: `build\contador.exe`. Este script todavía no se ejecutó tal cual; el hito 0 consiste en ejecutarlo y corregir lo que haga falta. La línea de `code\third_party_stb.cpp` se agrega en el hito 1, cuando existe el archivo.
+
+### Reglas del unity build
+
+- `contador_unity.cpp` incluye los `.cpp` propios en orden de dependencia: primero `base_win32.cpp`, después los módulos y `main.cpp` al final.
+- Cada `.cpp` incluye su `.h`; los `.h` usan `#pragma once`.
+- Nada de `using namespace` a nivel de archivo. Los helpers internos son `static` y llevan prefijo del módulo (`static void canvas_...`), para que no colisionen al incluir todo en un solo TU.
+- Los macros que se definan en un `.cpp` se `#undef`-ean al final o se reemplazan por constantes/funciones.
+- ImGui, los backends, `third_party_stb.cpp` y todo lo que esté en `deps/` quedan fuera del unity.
+
+### Tiempo de compilación
+
+- El código propio es un solo TU: al editar un archivo se recompila solo `contador_unity.cpp`, no las dependencias.
+- Las dependencias se compilan aparte y se pueden paralelizar con `/MP`. No se incluyen cabeceras pesadas desde módulos que no las necesitan.
+- `base.h`, `foundation.h`, `model.h`, `geometry.h`, `json.h` y `storage.h` no incluyen `<windows.h>`, `<d3d11.h>` ni `imgui.h`.
+- Sin STL ni `iostream`; templates solo `Array<T>` y `Pool<T>`.
+- Build diario con `/Od /Zi`; no se agrega `/O2`, LTCG ni PGO por ahora.
+- Por ahora no se mide ni se loguea el tiempo de compilación. Si el TU crece y el build se vuelve molesto, se parte en dos TUs unity por capa (datos / UI), no se vuelve a compilación por archivo.
 
 ---
 
@@ -145,6 +197,8 @@ Resultado: `build\contador.exe`. Este script todavía no se ejecutó tal cual; e
 
 Deshacer/rehacer, coloreado de piezas, detección de piezas repetidas, formato corb y reemplazo de imagen del croquis. No se agrega código para anticiparlos.
 
+Tampoco es objetivo de este plan eliminar el CRT del enlace final ni de las dependencias (ImGui, stb): por ahora "sin libc" significa que el código propio no usa libc y pasa por la capa base. Las dependencias quedan aisladas en sus propias unidades de compilación.
+
 ### Decisiones adoptadas
 
 - **Precarga:** una pieza nueva recibe los últimos valores válidos usados de `numEstimacion` y `numGenerador` (como hacía la demo).
@@ -169,14 +223,65 @@ Deshacer/rehacer, coloreado de piezas, detección de piezas repetidas, formato c
 
 ## 6. Modelo de datos
 
-### 6.1 foundation.h
+### 6.1 base.h y foundation.h
+
+`base.h` es la capa base. No incluye cabeceras del SO ni del CRT; declara los tipos base, `Arena` y todas las funciones que el código propio usa para memoria, texto, archivos, tiempo, debug y matemática. `base_win32.cpp` es la implementación para Windows; para otra plataforma se agrega otra implementación de `base.h` sin tocar la app.
 
 ```cpp
-typedef unsigned int  u32;
-typedef int           i32;
-typedef unsigned char u8;
-typedef float         f32;
+typedef unsigned char      u8;
+typedef unsigned int       u32;
+typedef unsigned long long u64;
+typedef int                i32;
+typedef unsigned long long usize;
+typedef float              f32;
+typedef double             f64;
+typedef int                b32;
 
+struct Arena;                              // memoria que se libera toda de una vez
+
+// Memoria
+void* base_alloc(usize size);
+void* base_realloc(void* p, usize old_size, usize new_size);
+void  base_free(void* p, usize size);
+void* base_mem_reserve(usize size);
+b32   base_mem_commit(void* p, usize size);
+void  base_mem_decommit(void* p, usize size);
+void  base_mem_release(void* p, usize size);
+
+// Arena (sobre reserve/commit de memoria del SO)
+Arena arena_create(usize size);
+void* arena_alloc(Arena* a, usize size);
+void  arena_destroy(Arena* a);
+
+// Memoria y texto
+void  base_mem_copy(void* dst, const void* src, usize n);
+void  base_mem_move(void* dst, const void* src, usize n);
+void  base_mem_set(void* dst, u8 value, usize n);
+b32   base_mem_equal(const void* a, const void* b, usize n);
+usize base_cstr_len(const char* s);
+b32   base_cstr_equal(const char* a, const char* b);
+void  base_cstr_copy(char* dst, usize dst_size, const char* src); // trunca UTF-8 sin partir caracteres
+
+// Archivos: rutas UTF-8; implementados con CreateFileW/ReadFile/WriteFile
+b32 base_file_read_all(Arena* a, const char* path, u8** out_data, i32* out_size);
+b32 base_file_write_all(const char* path, const void* data, usize size);
+
+// Diálogos de archivo de la plataforma; devuelven una ruta UTF-8
+b32 platform_open_file_dialog(char* out_path, usize cap, const char* filtro);
+b32 platform_save_file_dialog(char* out_path, usize cap, const char* filtro);
+
+// Tiempo, debug y matemática
+f64  base_time_seconds(void);              // QueryPerformanceCounter
+void base_break(void);
+void base_assert_fail(const char* expr, const char* file, i32 line);
+f32  base_sqrt(f32 x);                     // intrínseco del compilador, sin <math.h>
+```
+
+No se usa `printf`/`vsnprintf`/`sprintf` en código propio; si hace falta concatenar texto se agregan a la base funciones mínimas para eso. Las copias en buffers de texto usan `base_cstr_copy`.
+
+`foundation.h` se construye sobre la base:
+
+```cpp
 struct Vec2 { f32 x, y; };
 struct Rect { f32 x, y, w, h; };           // esquina superior izquierda + tamaño
 
@@ -188,7 +293,7 @@ const Handle HANDLE_NULO = { 0xFFFFFFFFu, 0u };
 bool handle_eq(Handle a, Handle b);        // compara index y gen
 bool handle_ok(Handle h);                  // distinto de HANDLE_NULO
 
-template<typename T> struct Array {        // array dinámico que crece con realloc
+template<typename T> struct Array {        // array dinámico
     T*  data;
     i32 count;
     i32 cap;
@@ -199,13 +304,10 @@ template<typename T> struct Array {        // array dinámico que crece con real
 // array_remove_unordered(a, i)   borra el índice i y mueve el último a su lugar
 // array_free(a)                  libera la memoria
 
-struct Arena;                              // memoria que se libera toda de una vez
-// arena_create(tamaño), arena_alloc(arena, tamaño), arena_destroy(arena)
-
 template<typename T> struct Pool;          // ver 6.2
 ```
 
-`Array<T>` usa `malloc`/`realloc`/`free` del CRT directamente. El `Arena` se usa únicamente para el árbol del JSON al parsear y para datos temporales de importación; se destruye al terminar.
+`Array<T>` crece con `base_realloc` y libera con `base_free`. El `Arena` se implementa en `base_win32.cpp` sobre `base_mem_reserve`/`base_mem_commit`/`base_mem_release` y se usa únicamente para el árbol del JSON al parsear y para datos temporales de importación; se destruye al terminar.
 
 ### 6.2 Pool generacional
 
@@ -278,7 +380,7 @@ struct App {                                  // una única variable global: g_a
 extern App g_app;
 ```
 
-Los buffers de texto son bytes UTF-8 terminados en `\0`. Los tamaños incluyen el `\0`. Al copiar texto en un buffer, truncar en `tamaño - 1` bytes sin cortar un carácter UTF-8 por la mitad (retroceder mientras el byte siguiente empiece en `10`).
+Los buffers de texto son bytes UTF-8 terminados en `\0`. Los tamaños incluyen el `\0`. Al copiar texto en un buffer se usa `base_cstr_copy`, que trunca en `tamaño - 1` bytes sin cortar un carácter UTF-8 por la mitad (retroceder mientras el byte siguiente empiece en `10`).
 
 ### 6.4 Funciones de model.cpp
 
@@ -433,6 +535,7 @@ Formatos: PNG, JPEG, BMP, GIF, TGA, PSD, HDR.
 
 ### 8.4 Imágenes (images.cpp)
 
+- La implementación de stb va en `code/third_party_stb.cpp` (`#define STB_IMAGE_IMPLEMENTATION` y `#define STBI_NO_STDIO`), fuera del unity. Es una dependencia: puede usar el CRT internamente.
 - Decodificar con `stbi_load_from_memory(bytes, size, &w, &h, NULL, 4)` (4 canales). **No voltear** la imagen.
 - Si `w` o `h` supera 8192, reducir la imagen a la mitad (filtro de caja) las veces que haga falta. `w`/`h` conservan el tamaño original; `tex_w`/`tex_h`, el reducido.
 - Crear un `ID3D11Texture2D` con formato `DXGI_FORMAT_R8G8B8A8_UNORM` y su `ID3D11ShaderResourceView`. `ImTextureID` es el puntero al SRV, como en `deps/imgui-master/examples/example_win32_directx11/main.cpp`.
@@ -572,6 +675,7 @@ El proyecto se guarda en **un único archivo `.json`**, con las imágenes en bas
 
 **Implementación:**
 
+- Leer y escribir el archivo con `base_file_read_all` y `base_file_write_all` (la base usa las APIs de Windows; el código propio no llama a `fopen` ni a stdio).
 - Parser JSON propio (json.cpp): objeto, array, cadena (con los escapes `\n`, `\t`, `\"`, `\\` y `\uXXXX`), número, `true`, `false` y `null`. El árbol resultante vive en un `Arena`.
 - Escritor JSON propio (json.cpp): funciones para abrir y cerrar objetos y arrays, y para escribir claves, cadenas escapadas, números y booleanos.
 - Base64 propio (storage.cpp): codificar y decodificar.
@@ -581,7 +685,7 @@ El proyecto se guarda en **un único archivo `.json`**, con las imágenes en bas
 - **Aviso:** texto abajo a la izquierda de la ventana durante 3 segundos.
 - **Confirmación:** ventana modal con el texto, un botón "Cancelar" y un botón "Eliminar" o "Reemplazar" según el caso.
 - **Diálogo de nombre:** ventana modal con un campo de texto y los botones "Cancelar" y "Aceptar". "Aceptar" solo se habilita con texto no vacío.
-- **Diálogo de archivo:** `GetOpenFileNameW` y `GetSaveFileNameW` de `comdlg32`.
+- **Diálogo de archivo:** `platform_open_file_dialog` y `platform_save_file_dialog`, implementados en `base_win32.cpp` con `GetOpenFileNameW` y `GetSaveFileNameW` de `comdlg32`. Devuelven una ruta UTF-8. `dialogs.cpp` no llama APIs de Windows directamente.
 
 Textos de confirmación:
 
@@ -619,8 +723,10 @@ Los hitos 4, 5 y 6 son independientes entre sí; se pueden hacer en cualquier or
 
 ### Hito 0: base
 
-- Crear `build.bat` como en la sección 3 y ejecutarlo. Corregir lo que haga falta.
-- `code/main.cpp`: ventana Win32 de 1400×900 con el título "Contador de piezas", dispositivo y swap chain de DirectX 11 (tomar como modelo `deps/imgui-master/examples/example_win32_directx11/main.cpp`) e ImGui con los backends Win32 y DX11.
+- Crear `build.bat` como en la sección 3 (sin la línea de `third_party_stb.cpp`, que se agrega en el hito 1) y ejecutarlo. Corregir lo que haga falta.
+- `code/base.h` y `code/base_win32.cpp`: lo mínimo que use `main.cpp` de la capa base (tipos, tiempo, debug/assert y lo que haga falta). El código propio no incluye cabeceras del CRT ni llama funciones de libc.
+- `code/contador_unity.cpp`: incluye `base_win32.cpp` y `main.cpp` (por ahora es todo el código propio).
+- `code/main.cpp`: ventana Win32 de 1400×900 con el título "Contador de piezas", dispositivo y swap chain de DirectX 11 (tomar como modelo `deps/imgui-master/examples/example_win32_directx11/main.cpp`) e ImGui con los backends Win32 y DX11. Es el único archivo propio, junto con `base_win32.cpp`, que incluye `<windows.h>`.
 - Poner `io.IniFilename = nullptr` para que ImGui no escriba `imgui.ini`.
 - Llamar a `DragAcceptFiles(hwnd, TRUE)`.
 - Mostrar la ventana de demostración de ImGui ("Dear ImGui Demo") para comprobar que todo dibuja. Se quita en el hito 1.
@@ -628,16 +734,18 @@ Los hitos 4, 5 y 6 son independientes entre sí; se pueden hacer en cualquier or
 **Terminado cuando:**
 
 - `build.bat` termina sin errores y genera `build\contador.exe`.
+- El código propio se compila como un solo TU (`contador_unity.cpp`) y las dependencias como unidades aparte.
+- Ningún archivo propio incluye cabeceras del CRT (`<stdio.h>`, `<stdlib.h>`, `<string.h>`, `<math.h>`, etc.). `dumpbin /symbols build\contador_unity.obj` no muestra referencias a funciones del CRT (`malloc`, `free`, `fopen`, `strcpy`, `strlen`, `printf`, etc.); si el compilador emite `memcpy`/`memset` por copias de estructuras, se permite y se anota.
 - La app abre una ventana oscura con la ventana de demostración de ImGui.
 - Al cerrar la ventana, el proceso termina.
 
 ### Hito 1: estructura e imágenes
 
 - `foundation.h`, `model.*`, `images.*`, `geometry.*`, `app.*`, `dialogs.*`, `crop.*`, `structure.*`, `inspector.*` y `view.*`.
-- Descargar `stb_image.h` (sección 2).
+- Descargar `stb_image.h` (sección 2) y crear `code/third_party_stb.cpp`; agregarlo a `build.bat`.
 - Panel ESTRUCTURA: árbol, altas, renombres y bajas con confirmación (8.2).
 - Inspector para edificio, bloque, croquis y planta (8.7). El botón "Ubicar en planta" se agrega en el hito 5.
-- Importación de imágenes: diálogo, modal de recorte, textura y archivos arrastrados (8.3, 8.4).
+- Importación de imágenes: diálogo, modal de recorte, textura y archivos arrastrados (8.3, 8.4). La lectura de archivos y los diálogos de archivo pasan por la capa base.
 - Lienzo: muestra el recorte del croquis seleccionado, con zoom, desplazamiento y "Ajustar" (8.5). En este hito el lienzo no tiene piezas.
 - Imágenes de prueba: los PNG de `apps/web-demo/appsy/example_assets/`.
 
@@ -724,6 +832,7 @@ Los hitos 4, 5 y 6 son independientes entre sí; se pueden hacer en cualquier or
 
 - `help.*` con la guía rápida de la sección 10.
 - Revisar que los botones, los atajos y el minimapa coincidan con la sección 8, y que todos los textos estén en español.
+- Revisar que el código propio siga sin cabeceras ni llamadas al CRT/libc (todo por `base.h`), que las dependencias sigan fuera del unity y que `build.bat` siga compilando un solo TU propio.
 - Repasar todas las listas "Terminado cuando" de los hitos 0 a 6.
 
 **Terminado cuando:**
