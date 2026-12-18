@@ -109,18 +109,17 @@ ImGui::Button(ICON_MD_CLOSE);              // solo icono
 Uso a través de la capa semántica (recomendado):
 
 ```cpp
-namespace UiIcon {
-    constexpr const char* New    = ICON_MD_NOTE_ADD;
-    constexpr const char* Edit   = ICON_MD_EDIT;
-    constexpr const char* Close  = ICON_MD_CLOSE;
-    constexpr const char* Delete = ICON_MD_DELETE;
-    // ... el resto del registro
-}
+// ui_icons.h: macros que envuelven los ICON_MD_* del registro
+#define UI_ICON_NUEVO    ICON_MD_NOTE_ADD
+#define UI_ICON_EDITAR   ICON_MD_EDIT
+#define UI_ICON_CERRAR   ICON_MD_CLOSE
+#define UI_ICON_ELIMINAR ICON_MD_DELETE
+// ... el resto del registro
 
-ImGui::Button(UiIcon::New " Nuevo");
+ImGui::Button(UI_ICON_NUEVO " Nuevo");
 ```
 
-> Los macros son literales `const char*` con secuencias `\x`, así que se concatenan en tiempo de compilación: `UiIcon::Edit " Editar"` es una sola cadena.
+> `UI_ICON_*` son macros (literales de cadena con secuencias `\x`), no `constexpr const char*`: solo los literales se concatenan en tiempo de compilación, así que `UI_ICON_EDITAR " Editar"` forma una sola cadena. Es el mismo patrón que documenta Dear ImGui con `ICON_FA_SEARCH " Search"`.
 
 ### Fallback para backends antiguos
 
@@ -162,7 +161,7 @@ Los nombres de la columna «Glyph» del registro son válidos tanto en la TTF es
 2. Añadir `MaterialIcons-Regular.ttf` y `IconsMaterialDesign.h` como dependencias/vendoring, con su licencia Apache 2.0.
 3. Compilar con `/utf-8` en MSVC (los textos de la UI llevan acentos). Ya es el valor por defecto en los ejemplos de ImGui desde 2023.
 4. Comprobar en `Metrics/Debugger > Fonts` que los glyphs `e000`–`f8ff` están realmente cargados (si aparecen cuadrados blancos, el problema es el atlas o los rangos).
-5. Mantener `UiIcon` como único punto de entrada: ningún botón debe usar `ICON_MD_*` directamente.
+5. Mantener `UI_ICON_*` (`ui_icons.h`) como único punto de entrada: ningún botón debe usar `ICON_MD_*` directamente.
 
 ## 7. Fuentes consultadas
 

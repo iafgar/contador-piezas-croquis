@@ -60,7 +60,7 @@ No usar el `clang++` que aparece en el PATH: es una compilación para ARM64 y no
 
 `stb_image.h` **no está en el repositorio**. En el hito 1, descargarlo de `https://raw.githubusercontent.com/nothings/stb/master/stb_image.h` y guardarlo en `apps/contador-desktop/deps/stb/stb_image.h`.
 
-Iconos de la interfaz (cuando la UI los necesite): `MaterialIcons-Regular.ttf` de `https://github.com/google/material-design-icons/tree/master/font`, `IconsMaterialDesign.h` de `https://github.com/juliettef/IconFontCppHeaders` y la licencia Apache 2.0, en `apps/contador-desktop/deps/icons/`. Los nombres semánticos y su glyph están en `docs/ui-icons.md`; la UI los usa solo a través de la capa `UiIcon`.
+Iconos de la interfaz (cuando la UI los necesite): `MaterialIcons-Regular.ttf` de `https://github.com/google/material-design-icons/tree/master/font`, `IconsMaterialDesign.h` de `https://github.com/juliettef/IconFontCppHeaders` y la licencia Apache 2.0, en `apps/contador-desktop/deps/icons/`. Los nombres semánticos y su glyph están en `docs/ui-icons.md`; la UI los usa solo a través de la capa `UI_ICON_*` (`ui_icons.h`).
 
 ---
 
@@ -99,7 +99,7 @@ apps/contador-desktop/
     crop.h / crop.cpp        modal de recorte al importar una imagen
     dialogs.h / dialogs.cpp  avisos, confirmaciones y diálogo de nombre
     help.h / help.cpp        guía rápida
-    ui_icons.h               capa semántica UiIcon sobre Material Icons
+    ui_icons.h               capa semántica UI_ICON_* (macros) sobre Material Icons
 ```
 
 Cada archivo se crea en el hito que lo necesita por primera vez.
@@ -847,7 +847,7 @@ Los atajos del lienzo se ignoran cuando `io.WantTextInput` es verdadero (el usua
 ### Hito 6: cierre
 
 - `help.*` con la guía rápida de la sección 11.
-- `ui_icons.h` con la capa `UiIcon` y la icon font de Material Icons fusionada en la fuente base (ver `docs/ui-icons.md`). Los botones usan `UiIcon`, nunca `ICON_MD_*` directamente.
+- `ui_icons.h` con la capa `UI_ICON_*` y la icon font de Material Icons fusionada en la fuente base (ver `docs/ui-icons.md`). Los botones usan `UI_ICON_*`, nunca `ICON_MD_*` directamente.
 - Revisar que los botones, los atajos y el botón desplegable coincidan con la sección 9, y que todos los textos estén en español.
 - Revisar que el código propio siga sin cabeceras ni llamadas al CRT/libc, que las dependencias sigan fuera del unity y que `build.bat` siga compilando un solo TU propio.
 - Repasar todas las listas "Terminado cuando" de los hitos 0 a 5.
