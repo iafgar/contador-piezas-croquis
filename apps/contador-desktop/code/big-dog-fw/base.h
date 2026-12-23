@@ -2126,6 +2126,7 @@ typedef enum ErrorFacility
     ErrorFacility_Text,
     ErrorFacility_D3D11,
     ErrorFacility_UI,
+    ErrorFacility_App,
 } ErrorFacility;
 
 #define ErrorCode_Make(facility, index) ((((ErrorCode)(facility)) << 16) | (ErrorCode)(index))
@@ -2552,6 +2553,45 @@ File_AsString8(File file)
 	str.len = file.size;
 	return str;
 }
+
+// Platform file primitives implemented by main.cpp (tests provide their own
+// implementation). Paths are UTF-8 in the app; the platform converts to UTF-16.
+// All fallible operations return true on success and fill ErrorStatus on
+// failure. A cancel in a file dialog returns false with ErrorStatus still empty.
+typedef struct PlatformFileInfo
+{
+    B8 exists;
+    U64 size;
+    U64 mtime;
+} PlatformFileInfo;
+
+typedef struct PlatformFileHandle
+{
+    void *handle; // null == closed
+} PlatformFileHandle;
+
+typedef enum PlatformFileDialogKind
+{
+    PlatformFileDialog_Projects, // *.cbor;*.json
+    PlatformFileDialog_Images,   // *.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tga
+} PlatformFileDialogKind;
+
+typedef struct PlatformPathList
+{
+    String8 *paths;
+    U32 count;
+} PlatformPathList;
+
+function B8 Platform_FileGetInfo(String8 path, PlatformFileInfo *info, ErrorStatus *err);
+function B8 Platform_FileDelete(String8 path, ErrorStatus *err);
+function B8 Platform_FileWriteAtomic(String8 path, const void *bytes, USize size, ErrorStatus *err);
+function B8 Platform_FileOpenAppend(String8 path, PlatformFileHandle *out, ErrorStatus *err);
+function B8 Platform_FileWrite(PlatformFileHandle *file, const void *bytes, USize size, ErrorStatus *err);
+function B8 Platform_FileFlush(PlatformFileHandle *file, ErrorStatus *err);
+function B8 Platform_FileTruncate(PlatformFileHandle *file, U64 size, ErrorStatus *err);
+function void Platform_FileClose(PlatformFileHandle *file);
+function B8 Platform_DialogOpenFile(Arena *arena, PlatformFileDialogKind kind, B8 multi, PlatformPathList *out, ErrorStatus *err);
+function B8 Platform_DialogSaveFile(Arena *arena, String8 default_name, PlatformFileDialogKind kind, String8 *out_path, ErrorStatus *err);
 
 //
 // TEXT FILES

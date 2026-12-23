@@ -11,6 +11,7 @@
 #define D3D11_NO_HELPERS
 #include <windows.h>
 #include <windowsx.h>
+#include <commdlg.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #include <dxgi1_3.h>
@@ -39,8 +40,10 @@
 #include "big-dog-fw\\deps\\stb\\stb_truetype.h"
 #define STB_IMAGE_IMPLEMENTATION
 #include "big-dog-fw\\deps\\stb\\stb_image.h"
+#undef STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "big-dog-fw\\deps\\stb\\stb_image_write.h"
+#undef STB_IMAGE_WRITE_IMPLEMENTATION
 
 #include "big-dog-fw\font.h"
 #include "big-dog-fw\render2d.h"
@@ -51,6 +54,7 @@
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "dxguid.lib")
+#pragma comment(lib, "comdlg32.lib")
 
 // Compile-time display mode. The mode cannot change at runtime.
 //   Native  (1): the internal target follows the window client area (1:1 blit).
@@ -67,6 +71,9 @@ static const wchar_t WINDOW_CLASS_NAME[] = L"D3D11_C_API_Window";
 
 // directory of the running executable, always ending in a separator.
 global_var char g_exe_dir[MAX_PATH];
+
+// forward declarations for the platform I/O helpers below.
+function String8 Platform_DialogPathClone(Arena *arena, const WCHAR *wide, USize len, ErrorStatus *err);
 
 function void
 App_ResolveExeDir(void)
@@ -135,7 +142,7 @@ struct InputState
     bool focus_lost;
 };
 
-struct App
+struct PlatformApp
 {
     Arena persist;
     Arena frame;
@@ -206,7 +213,7 @@ struct App
     B8 device_lost;
 };
 
-static App g_app = {};
+static PlatformApp g_app = {};
 
 //
 // LOGGING / DIALOGS (platform boundary, UTF-8 in, UTF-16 at Win32)
@@ -269,6 +276,469 @@ Platform_ErrorDialog(String8 title, String8 message)
     }
 
     ArenaTemp_End(&temp);
+}
+
+//
+// FILE PRIMITIVES / DIALOGS (platform boundary, UTF-8 in, UTF-16 at Win32)
+//
+
+function B8
+Platform_WidePathZ(Arena *arena, String8 path, U16 **out_z, ErrorStatus *err)
+{
+    *out_z = null;
+    if(!arena || path.len == 0 || !path.data)
+    {
+        ErrorStatus_Set(err, ErrorCode_InvalidArgument, "Invalid file path");
+        return false;
+    }
+
+    String16 wide = {};
+    if(!String16_FromUTF8(arena, path, &wide))
+    {
+        ErrorStatus_Set(err, ErrorCode_Text_InvalidUtf8, "File path is not valid UTF-8");
+        return false;
+    }
+    U16 *wide_z = PushArrayZero(arena, U16, wide.len + 1);
+    if(wide.len) Platform_MemCopy(wide_z, wide.data, wide.len * sizeof(U16));
+    wide_z[wide.len] = 0;
+    *out_z = wide_z;
+    return true;
+}
+
+function B8
+Platform_FileGetInfo(String8 path, PlatformFileInfo *info, ErrorStatus *err)
+{
+    if(!info) return false;
+    *info = {};
+
+    Arena temp = Arena_Alloc(Kibibyte(32), 8);
+    U16 *wide_z = null;
+    B8 ok = false;
+    WIN32_FILE_ATTRIBUTE_DATA data = {};
+    if(!Platform_WidePathZ(&temp, path, &wide_z, err)) goto cleanup;
+
+    if(!GetFileAttributesExW((LPCWSTR)wide_z, GetFileExInfoStandard, &data))
+    {
+        U32 win_err = GetLastError();
+        if(win_err == ERROR_FILE_NOT_FOUND || win_err == ERROR_PATH_NOT_FOUND)
+        {
+            info->exists = false;
+            ok = true;
+        }
+        else
+        {
+            ErrorStatus_SetWin32(err, ErrorCode_Platform_FileOpen, win_err,
+                                 "Could not inspect '%.*s'", (int)path.len, (char *)path.data);
+        }
+        goto cleanup;
+    }
+
+    info->exists = true;
+    info->size = ((U64)data.nFileSizeHigh << 32) | (U64)data.nFileSizeLow;
+    info->mtime = ((U64)data.ftLastWriteTime.dwHighDateTime << 32) | (U64)data.ftLastWriteTime.dwLowDateTime;
+    ok = true;
+
+cleanup:
+    Arena_Release(&temp);
+    return ok;
+}
+
+function B8
+Platform_FileDelete(String8 path, ErrorStatus *err)
+{
+    Arena temp = Arena_Alloc(Kibibyte(32), 8);
+    U16 *wide_z = null;
+    B8 ok = false;
+    if(!Platform_WidePathZ(&temp, path, &wide_z, err)) goto cleanup;
+
+    if(!DeleteFileW((LPCWSTR)wide_z))
+    {
+        U32 win_err = GetLastError();
+        if(win_err == ERROR_FILE_NOT_FOUND || win_err == ERROR_PATH_NOT_FOUND)
+        {
+            ok = true;
+            goto cleanup;
+        }
+        ErrorStatus_SetWin32(err, ErrorCode_Platform_FileWrite, win_err,
+                             "Could not delete '%.*s'", (int)path.len, (char *)path.data);
+        goto cleanup;
+    }
+    ok = true;
+
+cleanup:
+    Arena_Release(&temp);
+    return ok;
+}
+
+function B8
+Platform_FileOpenAppend(String8 path, PlatformFileHandle *out, ErrorStatus *err)
+{
+    if(!out)
+    {
+        ErrorStatus_Set(err, ErrorCode_InvalidArgument, "Platform_FileOpenAppend: invalid output");
+        return false;
+    }
+    *out = {};
+
+    Arena temp = Arena_Alloc(Kibibyte(32), 8);
+    U16 *wide_z = null;
+    B8 ok = false;
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    LARGE_INTEGER zero = {};
+    if(!Platform_WidePathZ(&temp, path, &wide_z, err)) goto cleanup;
+
+    handle = CreateFileW((LPCWSTR)wide_z,
+                         GENERIC_READ | GENERIC_WRITE,
+                         FILE_SHARE_READ,
+                         NULL,
+                         OPEN_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL,
+                         NULL);
+    if(handle == INVALID_HANDLE_VALUE)
+    {
+        U32 win_err = GetLastError();
+        ErrorStatus_SetWin32(err, ErrorCode_Platform_FileOpen, win_err,
+                             "Could not open '%.*s' for append", (int)path.len, (char *)path.data);
+        goto cleanup;
+    }
+
+    if(!SetFilePointerEx(handle, zero, NULL, FILE_END))
+    {
+        U32 win_err = GetLastError();
+        CloseHandle(handle);
+        ErrorStatus_SetWin32(err, ErrorCode_Platform_FileWrite, win_err,
+                             "Could not seek to end of '%.*s'", (int)path.len, (char *)path.data);
+        goto cleanup;
+    }
+
+    out->handle = (void *)handle;
+    ok = true;
+
+cleanup:
+    Arena_Release(&temp);
+    return ok;
+}
+
+function B8
+Platform_FileWrite(PlatformFileHandle *file, const void *bytes, USize size, ErrorStatus *err)
+{
+    if(!file || !file->handle || (size > 0 && !bytes))
+    {
+        ErrorStatus_Set(err, ErrorCode_InvalidArgument, "Platform_FileWrite: invalid argument");
+        return false;
+    }
+    if(size == 0) return true;
+
+    HANDLE handle = (HANDLE)file->handle;
+    const U8 *src = (const U8 *)bytes;
+    USize at = 0;
+    while(at < size)
+    {
+        USize remaining = size - at;
+        DWORD chunk = (DWORD)(remaining < 0x40000000 ? remaining : 0x40000000);
+        DWORD written = 0;
+        if(!WriteFile(handle, src + at, chunk, &written, NULL) || written == 0)
+        {
+            U32 win_err = GetLastError();
+            if(win_err == 0) win_err = ERROR_WRITE_FAULT;
+            ErrorStatus_SetWin32(err, ErrorCode_Platform_FileWrite, win_err,
+                                 "Write failed at byte %llu", (unsigned long long)at);
+            return false;
+        }
+        at += written;
+    }
+    return true;
+}
+
+function B8
+Platform_FileFlush(PlatformFileHandle *file, ErrorStatus *err)
+{
+    if(!file || !file->handle)
+    {
+        ErrorStatus_Set(err, ErrorCode_InvalidArgument, "Platform_FileFlush: invalid argument");
+        return false;
+    }
+    if(!FlushFileBuffers((HANDLE)file->handle))
+    {
+        U32 win_err = GetLastError();
+        ErrorStatus_SetWin32(err, ErrorCode_Platform_FileWrite, win_err, "Flush failed");
+        return false;
+    }
+    return true;
+}
+
+function B8
+Platform_FileTruncate(PlatformFileHandle *file, U64 size, ErrorStatus *err)
+{
+    if(!file || !file->handle)
+    {
+        ErrorStatus_Set(err, ErrorCode_InvalidArgument, "Platform_FileTruncate: invalid argument");
+        return false;
+    }
+    HANDLE handle = (HANDLE)file->handle;
+    LARGE_INTEGER pos = {};
+    pos.QuadPart = (LONGLONG)size;
+    if(!SetFilePointerEx(handle, pos, NULL, FILE_BEGIN) ||
+       !SetEndOfFile(handle) ||
+       !SetFilePointerEx(handle, pos, NULL, FILE_BEGIN) ||
+       !FlushFileBuffers(handle))
+    {
+        U32 win_err = GetLastError();
+        ErrorStatus_SetWin32(err, ErrorCode_Platform_FileWrite, win_err,
+                             "Could not truncate file to %llu bytes", (unsigned long long)size);
+        return false;
+    }
+    return true;
+}
+
+function void
+Platform_FileClose(PlatformFileHandle *file)
+{
+    if(!file) return;
+    if(file->handle) CloseHandle((HANDLE)file->handle);
+    file->handle = null;
+}
+
+function B8
+Platform_FileWriteAtomic(String8 path, const void *bytes, USize size, ErrorStatus *err)
+{
+    if(path.len == 0 || !path.data || (size > 0 && !bytes))
+    {
+        ErrorStatus_Set(err, ErrorCode_InvalidArgument, "Platform_FileWriteAtomic: invalid argument");
+        return false;
+    }
+
+    Arena temp = Arena_Alloc(Kibibyte(32), 8);
+    U16 *wide_z = null;
+    U16 *tmp_z = null;
+    B8 ok = false;
+    if(!Platform_WidePathZ(&temp, path, &wide_z, err)) goto cleanup;
+
+    USize wide_len = 0;
+    while(wide_z[wide_len] != 0) wide_len += 1;
+    tmp_z = PushArrayZero(&temp, U16, wide_len + 5);
+    if(wide_len) Platform_MemCopy(tmp_z, wide_z, wide_len * sizeof(U16));
+    tmp_z[wide_len + 0] = L'.';
+    tmp_z[wide_len + 1] = L't';
+    tmp_z[wide_len + 2] = L'm';
+    tmp_z[wide_len + 3] = L'p';
+    tmp_z[wide_len + 4] = 0;
+
+    HANDLE handle = CreateFileW((LPCWSTR)tmp_z,
+                                GENERIC_WRITE,
+                                0,
+                                NULL,
+                                CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL,
+                                NULL);
+    if(handle == INVALID_HANDLE_VALUE)
+    {
+        U32 win_err = GetLastError();
+        ErrorStatus_SetWin32(err, ErrorCode_Platform_FileWrite, win_err,
+                             "Could not create temporary file for '%.*s'", (int)path.len, (char *)path.data);
+        goto cleanup;
+    }
+
+    B8 write_ok = true;
+    U32 write_err = 0;
+    const U8 *src = (const U8 *)bytes;
+    USize at = 0;
+    while(at < size)
+    {
+        USize remaining = size - at;
+        DWORD chunk = (DWORD)(remaining < 0x40000000 ? remaining : 0x40000000);
+        DWORD written = 0;
+        if(!WriteFile(handle, src + at, chunk, &written, NULL) || written == 0)
+        {
+            write_err = GetLastError();
+            if(write_err == 0) write_err = ERROR_WRITE_FAULT;
+            write_ok = false;
+            break;
+        }
+        at += written;
+    }
+    if(write_ok && !FlushFileBuffers(handle))
+    {
+        write_err = GetLastError();
+        write_ok = false;
+    }
+    CloseHandle(handle);
+
+    if(!write_ok)
+    {
+        DeleteFileW((LPCWSTR)tmp_z);
+        ErrorStatus_SetWin32(err, ErrorCode_Platform_FileWrite, write_err,
+                             "Could not write temporary file for '%.*s'", (int)path.len, (char *)path.data);
+        goto cleanup;
+    }
+
+    if(!MoveFileExW((LPCWSTR)tmp_z, (LPCWSTR)wide_z, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    {
+        U32 win_err = GetLastError();
+        DeleteFileW((LPCWSTR)tmp_z);
+        ErrorStatus_SetWin32(err, ErrorCode_Platform_FileWrite, win_err,
+                             "Could not replace '%.*s'", (int)path.len, (char *)path.data);
+        goto cleanup;
+    }
+    ok = true;
+
+cleanup:
+    Arena_Release(&temp);
+    return ok;
+}
+
+function String8
+Platform_DialogPathClone(Arena *arena, const WCHAR *wide, USize len, ErrorStatus *err)
+{
+    String8 result = {};
+    String16 s16 = {(U16 *)wide, len};
+    if(!String8_FromUTF16(arena, s16, &result))
+    {
+        ErrorStatus_Set(err, ErrorCode_Text_InvalidUtf8, "Dialog path could not be converted from UTF-16");
+        return String8{};
+    }
+    return result;
+}
+
+function B8
+Platform_DialogOpenFile(Arena *arena, PlatformFileDialogKind kind, B8 multi, PlatformPathList *out, ErrorStatus *err)
+{
+    if(!arena || !out)
+    {
+        ErrorStatus_Set(err, ErrorCode_InvalidArgument, "Platform_DialogOpenFile: invalid argument");
+        return false;
+    }
+    *out = {};
+
+    static const WCHAR filter_projects[] = L"Proyectos (*.cbor; *.json)\0*.cbor;*.json\0Todos (*.*)\0*.*\0";
+    static const WCHAR filter_images[] = L"Im\u00e1genes (*.png; *.jpg; *.jpeg; *.bmp; *.gif; *.tga)\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tga\0Todos (*.*)\0*.*\0";
+
+    WCHAR file_buf[32768] = {};
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_app.hwnd;
+    ofn.lpstrFilter = (kind == PlatformFileDialog_Images) ? filter_images : filter_projects;
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = (DWORD)ArrayCount(file_buf);
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
+                (multi ? OFN_ALLOWMULTISELECT : 0);
+
+    if(!GetOpenFileNameW(&ofn))
+    {
+        DWORD dialog_err = CommDlgExtendedError();
+        if(dialog_err != 0)
+        {
+            ErrorStatus_SetWin32(err, ErrorCode_Platform_FileOpen, (U32)dialog_err,
+                                 "Open file dialog failed (0x%X)", (unsigned)dialog_err);
+        }
+        return false;
+    }
+
+    USize first_len = 0;
+    while(first_len < ArrayCount(file_buf) && file_buf[first_len] != 0) first_len += 1;
+    if(!multi || first_len + 1 >= ArrayCount(file_buf) || file_buf[first_len + 1] == 0)
+    {
+        String8 path = Platform_DialogPathClone(arena, file_buf, first_len, err);
+        if(ErrorStatus_IsNone(err))
+        {
+            out->paths = PushArray(arena, String8, 1);
+            out->paths[0] = path;
+            out->count = (path.len > 0) ? 1 : 0;
+            return out->count > 0;
+        }
+        return false;
+    }
+
+    // Multi-select: directory\0file1\0file2\0\0
+    USize dir_len = first_len;
+    USize scan = dir_len + 1;
+    U32 count = 0;
+    while(scan < ArrayCount(file_buf) && file_buf[scan] != 0)
+    {
+        count += 1;
+        while(scan < ArrayCount(file_buf) && file_buf[scan] != 0) scan += 1;
+        scan += 1;
+    }
+    if(count == 0) return false;
+
+    out->paths = PushArrayZero(arena, String8, count);
+    out->count = count;
+    scan = dir_len + 1;
+    WCHAR combined[32768];
+    for(U32 i = 0; i < count; i += 1)
+    {
+        USize name_len = 0;
+        while(scan + name_len < ArrayCount(file_buf) && file_buf[scan + name_len] != 0) name_len += 1;
+        USize at = 0;
+        for(USize k = 0; k < dir_len && at + 1 < ArrayCount(combined); k += 1) combined[at++] = file_buf[k];
+        if(at > 0 && combined[at - 1] != L'\\' && combined[at - 1] != L'/')
+        {
+            if(at + 1 < ArrayCount(combined)) combined[at++] = L'\\';
+        }
+        for(USize k = 0; k < name_len && at + 1 < ArrayCount(combined); k += 1) combined[at++] = file_buf[scan + k];
+        combined[at] = 0;
+        String8 path = Platform_DialogPathClone(arena, combined, at, err);
+        if(!ErrorStatus_IsNone(err)) return false;
+        out->paths[i] = path;
+        scan += name_len + 1;
+    }
+    return true;
+}
+
+function B8
+Platform_DialogSaveFile(Arena *arena, String8 default_name, PlatformFileDialogKind kind, String8 *out_path, ErrorStatus *err)
+{
+    if(!arena || !out_path)
+    {
+        ErrorStatus_Set(err, ErrorCode_InvalidArgument, "Platform_DialogSaveFile: invalid argument");
+        return false;
+    }
+    *out_path = {};
+
+    static const WCHAR filter_projects[] = L"Proyectos (*.cbor)\0*.cbor\0Todos (*.*)\0*.*\0";
+    static const WCHAR filter_images[] = L"Im\u00e1genes PNG (*.png)\0*.png\0Todos (*.*)\0*.*\0";
+
+    WCHAR file_buf[32768] = {};
+    if(default_name.len > 0 && default_name.data)
+    {
+        Arena temp = Arena_Alloc(Kibibyte(32), 8);
+        String16 wide = {};
+        if(String16_FromUTF8(&temp, default_name, &wide))
+        {
+            USize copy_len = wide.len;
+            if(copy_len >= ArrayCount(file_buf)) copy_len = ArrayCount(file_buf) - 1;
+            for(USize i = 0; i < copy_len; i += 1) file_buf[i] = (WCHAR)wide.data[i];
+            file_buf[copy_len] = 0;
+        }
+        Arena_Release(&temp);
+    }
+
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_app.hwnd;
+    ofn.lpstrFilter = (kind == PlatformFileDialog_Images) ? filter_images : filter_projects;
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = (DWORD)ArrayCount(file_buf);
+    ofn.lpstrDefExt = (kind == PlatformFileDialog_Images) ? L"png" : L"cbor";
+    ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+    if(!GetSaveFileNameW(&ofn))
+    {
+        DWORD dialog_err = CommDlgExtendedError();
+        if(dialog_err != 0)
+        {
+            ErrorStatus_SetWin32(err, ErrorCode_Platform_FileWrite, (U32)dialog_err,
+                                 "Save file dialog failed (0x%X)", (unsigned)dialog_err);
+        }
+        return false;
+    }
+
+    USize len = 0;
+    while(len < ArrayCount(file_buf) && file_buf[len] != 0) len += 1;
+    String8 path = Platform_DialogPathClone(arena, file_buf, len, err);
+    if(!ErrorStatus_IsNone(err)) return false;
+    *out_path = path;
+    return path.len > 0;
 }
 
 //
@@ -1629,6 +2099,32 @@ D3D11_TextureLoadImage(String8 path, B8 nearest, R_Texture *out, ErrorStatus *er
     return ok;
 }
 
+function B8
+D3D11_TextureFromImageMemory(const void *bytes, USize size, B8 nearest, R_Texture *out, ErrorStatus *err)
+{
+    Assertion(out != null);
+    if(!bytes || size == 0 || size > 0x7FFFFFFF)
+    {
+        ErrorStatus_Set(err, ErrorCode_InvalidArgument, "D3D11_TextureFromImageMemory: invalid image data");
+        return false;
+    }
+
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    stbi_uc *pixels = stbi_load_from_memory((const stbi_uc *)bytes, (int)size, &width, &height, &channels, 4);
+    if(!pixels || width <= 0 || height <= 0)
+    {
+        ErrorStatus_Set(err, ErrorCode_Platform_AssetDecode, "Could not decode image from memory");
+        if(pixels) stbi_image_free(pixels);
+        return false;
+    }
+
+    B8 ok = D3D11_TextureFromPixels(pixels, (U32)width, (U32)height, nearest, out, err);
+    stbi_image_free(pixels);
+    return ok;
+}
+
 //
 // ICONS
 //
@@ -1678,7 +2174,14 @@ Icon_Init(Arena *arena, ErrorStatus *err)
     return ok;
 }
 
-#include "big-dog-fw\\demos\\demo_ui.h"
+#include "app\\cbor.h"
+#include "app\\model.h"
+#include "app\\images.h"
+#include "app\\doc_file.h"
+#include "app\\autosave.h"
+#include "app\\ui_theme.h"
+#include "app\\app.h"
+#include "app\\ui_shell.h"
 
 //
 // UI DRAWING
@@ -1860,8 +2363,8 @@ App_DrawFrame(F64 elapsed_seconds, B8 live_resize)
     Tele_PushFunc();
     (void)elapsed_seconds;
 
-    // #222323: neutral background so the map edge reads as one surface.
-    const float clear_color[4] = {34.0f / 255.0f, 35.0f / 255.0f, 35.0f / 255.0f, 1.0f};
+    // #070c16: dark app background.
+    const float clear_color[4] = {7.0f / 255.0f, 12.0f / 255.0f, 22.0f / 255.0f, 1.0f};
     D3D11_VIEWPORT internal_viewport = {};
     internal_viewport.Width = (float)g_app.render_width;
     internal_viewport.Height = (float)g_app.render_height;
@@ -2187,7 +2690,10 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     {
     case WM_CLOSE:
     {
-        DestroyWindow(hwnd);
+        if(App_RequestWindowClose())
+        {
+            DestroyWindow(hwnd);
+        }
     } break;
     case WM_DESTROY:
     {
@@ -2425,9 +2931,8 @@ cleanup:
 }
 
 function void
-App_Shutdown(void)
+Platform_Shutdown(void)
 {
-    DemoUI_Shutdown();
     D3D11_FontRelease(&g_font);
     D3D11_TextureRelease(&g_icon_texture);
     Platform_MemZero(&g_font_texture, sizeof(g_font_texture));
@@ -2540,8 +3045,9 @@ App_RenderFrame(B8 live_resize)
              Clamp(0.0f, delta_seconds, 0.1f));
     Tele_PopScope();
 
-    Tele_PushScope("Demo.UI");
-    DemoUI_Build();
+    Tele_PushScope("App.UI");
+    U64 app_now_ms = (U64)(elapsed * 1000.0 + 0.5);
+    App_Build(app_now_ms, g_app.input.focus_lost);
     Tele_PopScope();
 
     Tele_PushScope("UI.End");
@@ -2606,7 +3112,7 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
                              "RegisterClassW failed for window class");
         ErrorStatus_Report(&err);
         Platform_ErrorDialog(S("Window initialization failed"), ErrorStatus_Message(&err));
-        App_Shutdown();
+        Platform_Shutdown();
         return 1;
     }
 
@@ -2615,7 +3121,7 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
 
     Tele_PushScope("Window.Create");
     HWND hwnd = CreateWindowExW(0,
-        WINDOW_CLASS_NAME, L"cpp-tools framework",
+        WINDOW_CLASS_NAME, L"Contador de piezas",
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
         rect.right - rect.left, rect.bottom - rect.top,
         NULL, NULL, instance, NULL);
@@ -2629,7 +3135,7 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
                              "CreateWindowExW failed");
         ErrorStatus_Report(&err);
         Platform_ErrorDialog(S("Window initialization failed"), ErrorStatus_Message(&err));
-        App_Shutdown();
+        Platform_Shutdown();
         return 1;
     }
 
@@ -2642,7 +3148,7 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
             Tele_StartupEnd();
             ErrorStatus_Report(&err);
             Platform_ErrorDialog(S("Direct3D 11 initialization failed"), ErrorStatus_Message(&err));
-            App_Shutdown();
+            Platform_Shutdown();
             DestroyWindow(hwnd);
             return 1;
         }
@@ -2655,13 +3161,13 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
             Tele_StartupEnd();
             ErrorStatus_Report(&err);
             Platform_ErrorDialog(S("Asset initialization failed"), ErrorStatus_Message(&err));
-            App_Shutdown();
+            Platform_Shutdown();
             DestroyWindow(hwnd);
             return 1;
         }
     }
 
-    DemoUI_Init();
+    App_Init();
     Tele_StartupEnd();
 
     ShowWindow(hwnd, show_cmd);
@@ -2723,6 +3229,10 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
         }
 
         App_RenderFrame(false);
+        if(App_TakeQuitRequest())
+        {
+            DestroyWindow(hwnd);
+        }
 
         Tele_FrameSetCounters(g_app.render_metrics.draw_calls,
                               g_app.render_metrics.commands,
@@ -2738,6 +3248,7 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
     }
 
     App_Shutdown();
+    Platform_Shutdown();
 
     return (int)msg.wParam;
 }

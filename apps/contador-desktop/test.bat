@@ -22,12 +22,25 @@ exit /b 1
 set BUILD_DIR=.\BUILD.out
 if not exist %BUILD_DIR% mkdir %BUILD_DIR%
 
-cl /nologo /std:c++17 /W4 /wd4505 /wd4456 /D_CRT_SECURE_NO_WARNINGS /utf-8 /FC /Zi /Od /INCREMENTAL:no /Fo:%BUILD_DIR%\ /Fe:%BUILD_DIR%\base_test.exe tests\base_test.cpp
+cl /nologo /std:c++17 /W4 /wd4505 /wd4456 /D_CRT_SECURE_NO_WARNINGS /utf-8 /FC /Zi /Od /INCREMENTAL:no /Fd:%BUILD_DIR%\base_test.pdb /Fo:%BUILD_DIR%\ /Fe:%BUILD_DIR%\base_test.exe tests\base_test.cpp
 set "BUILD_EXIT=%ERRORLEVEL%"
 if %BUILD_EXIT% neq 0 (
-    echo test build failed... exiting
+    echo base_test build failed... exiting
     exit /b %BUILD_EXIT%
 )
 
 %BUILD_DIR%\base_test.exe
-exit /b %ERRORLEVEL%
+set "BASE_TEST_EXIT=%ERRORLEVEL%"
+
+cl /nologo /std:c++17 /W4 /wd4505 /wd4456 /D_CRT_SECURE_NO_WARNINGS /utf-8 /FC /Zi /Od /INCREMENTAL:no /Fd:%BUILD_DIR%\contador_test.pdb /Fo:%BUILD_DIR%\ /Fe:%BUILD_DIR%\contador_test.exe tests\contador_test.cpp
+set "BUILD_EXIT=%ERRORLEVEL%"
+if %BUILD_EXIT% neq 0 (
+    echo contador_test build failed... exiting
+    exit /b %BUILD_EXIT%
+)
+
+%BUILD_DIR%\contador_test.exe
+set "CONTADOR_TEST_EXIT=%ERRORLEVEL%"
+
+if not "%BASE_TEST_EXIT%"=="0" exit /b %BASE_TEST_EXIT%
+exit /b %CONTADOR_TEST_EXIT%
