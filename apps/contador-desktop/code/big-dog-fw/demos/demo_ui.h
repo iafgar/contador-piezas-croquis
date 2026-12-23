@@ -1,0 +1,711 @@
+#pragma once
+
+// Demo UI del framework. Se incluye desde main.cpp dentro del único TU, después
+// de los helpers de texturas e iconos que usa.
+
+//
+// PANEL TEMPORAL DE WIDGETS (movido desde main.cpp)
+//
+
+global_var UI_TextEdit g_demo_edit;
+global_var B32 g_demo_check = true;
+global_var F32 g_demo_slider = 0.35f;
+global_var U32 g_demo_clicks = 0;
+
+function void
+DemoUI_BuildLegacyPanel(void)
+{
+    UI_SetNextFixedPos(V2(348.0f, 48.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_EmSize(18.5f, 1.0f));
+    UI_SetNextPad(UI_Em(0.8f));
+    UI_SetNextGap(UI_Em(0.4f));
+    UI_SetNextBg(V4(0.070f, 0.080f, 0.100f, 0.96f));
+    UI_SetNextBorderColor(V4(0.30f, 0.34f, 0.40f, 1.0f));
+
+    UI_Box *panel = UI_BoxMake(UI_BoxFlag_Floating |
+                               UI_BoxFlag_DrawBackground |
+                               UI_BoxFlag_DrawBorder |
+                               UI_BoxFlag_Clip,
+                               S("###demo_panel"));
+
+    UI_Parent(panel)
+    {
+        UI_Text(S("cpp-tools framework"));
+
+        // iconos embebidos
+        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+        UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.6f, 1.0f));
+        UI_SetNextPad(0.0f);
+        UI_Box *icons = UI_BoxMake(UI_BoxFlag_LayoutRow, S("###icons"));
+        UI_Parent(icons)
+        {
+            for(U32 i = 0; i < Icon_Count; i += 1)
+            {
+                UI_SetNextPrefSize(Axis2_X, UI_EmSize(1.5f, 1.0f));
+                UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.5f, 1.0f));
+                UI_ImageBox(&g_icon_texture, Icon_UV((Icon_Kind)i), UI_ImageFit_Stretch);
+            }
+        }
+
+        if(UI_SigClicked(UI_Button(S("Button"))))
+        {
+            g_demo_clicks += 1;
+        }
+
+        UI_Text(String8_Format(g_ui.frame_arena, "clicks: %u", g_demo_clicks));
+
+        UI_Checkbox(&g_demo_check, S("Checkbox"));
+        UI_Slider(&g_demo_slider, 0.0f, 1.0f, S("slider"));
+
+        UI_TextInput(UI_KeyFromString(UI_Root()->key, S("###demo_text")),
+                     &g_demo_edit, 0,
+                     UI_Pct(1.0f, 1.0f), UI_EmSize(1.6f, 1.0f));
+
+        // lista con scroll
+        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+        UI_SetNextPrefSize(Axis2_Y, UI_Px(120.0f, 1.0f));
+        UI_Box *list = UI_BoxMake(UI_BoxFlag_ScrollY |
+                                  UI_BoxFlag_AllowOverflowY |
+                                  UI_BoxFlag_Clip,
+                                  S("###demo_list"));
+        UI_Parent(list)
+        {
+            for(U32 i = 0; i < 40; i += 1)
+            {
+                UI_Text(String8_Format(g_ui.frame_arena, "row %u", i));
+            }
+        }
+        UI_Scrollbar(list, Axis2_Y);
+    }
+
+    // snippets de texto a varios tamaños
+    {
+        const U32 snippet_sizes[] = {11, 16, 22};
+
+        UI_SetNextFixedPos(V2(772.0f, 48.0f));
+        UI_SetNextPrefSize(Axis2_X, UI_Px(500.0f, 1.0f));
+        UI_SetNextPad(UI_Em(0.5f));
+        UI_SetNextGap(UI_Em(0.35f));
+        UI_SetNextBg(V4(0.070f, 0.080f, 0.100f, 0.96f));
+        UI_SetNextBorderColor(V4(0.30f, 0.34f, 0.40f, 1.0f));
+        UI_Box *type_panel = UI_BoxMake(UI_BoxFlag_Floating |
+                                        UI_BoxFlag_DrawBackground |
+                                        UI_BoxFlag_DrawBorder,
+                                        S("###type_scale_panel"));
+        UI_Parent(type_panel)
+        {
+            for(U32 i = 0; i < ArrayCount(snippet_sizes); i += 1)
+            {
+                UI_TextSize((F32)snippet_sizes[i])
+                {
+                    UI_Text(String8_Format(g_ui.frame_arena,
+                                            "%u · The quick brown fox jumps over\n"
+                                            "     the lazy dog. 0123456789\n"
+                                            "!@#$%%^&*()_+-=[]{};:'\",.<>/?\\|~`\n"
+                                            "ÁÉÍÓÚ áéíóú ñÑ ¿¡«»©®£¥§¬°±µ¶·",
+                                            snippet_sizes[i]));
+                }
+            }
+        }
+    }
+}
+
+//
+// DEMO ACTUAL: POLÍGONOS 2D
+//
+
+#define DEMO_MAX_POLYS        64
+#define DEMO_MAX_POINTS       2048
+#define DEMO_MAX_POLY_VERTS   64
+#define DEMO_WORLD_WIDTH      640.0f
+#define DEMO_WORLD_HEIGHT     427.0f
+
+typedef struct DemoPoly
+{
+    U32 first;
+    U32 count;
+    Vec4F32 color;
+} DemoPoly;
+
+typedef enum DemoNotice
+{
+    DemoNotice_None,
+    DemoNotice_NeedMore,
+    DemoNotice_Degenerate,
+    DemoNotice_SelfIntersect,
+    DemoNotice_Full,
+} DemoNotice;
+
+global_var B32 g_demo_show_legacy = false;
+global_var B32 g_demo_use_image_bg = true;
+global_var Vec4F32 g_demo_color = {0.95f, 0.45f, 0.15f, 1.0f};
+global_var UI_ColorPickerState g_demo_color_state;
+global_var R_Texture g_demo_image;
+global_var UI_CanvasState g_demo_canvas;
+
+global_var DemoPoly g_demo_polys[DEMO_MAX_POLYS];
+global_var U32 g_demo_poly_count;
+global_var Vec2F32 g_demo_points[DEMO_MAX_POINTS];
+global_var U32 g_demo_point_count;
+
+global_var Vec2F32 g_demo_active_points[DEMO_MAX_POLY_VERTS];
+global_var U32 g_demo_active_count;
+global_var Vec4F32 g_demo_active_color;
+global_var DemoNotice g_demo_notice;
+
+global_var Vec2F32 g_demo_mouse_world;
+global_var B8 g_demo_mouse_over;
+global_var B8 g_demo_close_hint;
+
+function F32
+DemoUI_Cross(Vec2F32 a, Vec2F32 b, Vec2F32 c)
+{
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+function B8
+DemoUI_PointInWorld(Vec2F32 p)
+{
+    return p.x >= 0.0f && p.x <= DEMO_WORLD_WIDTH &&
+           p.y >= 0.0f && p.y <= DEMO_WORLD_HEIGHT;
+}
+
+function B8
+DemoUI_PointOnSegment(Vec2F32 a, Vec2F32 b, Vec2F32 p)
+{
+    if(Abs(DemoUI_Cross(a, b, p)) > 0.001f)
+    {
+        return false;
+    }
+    return p.x >= Min(a.x, b.x) - 0.001f && p.x <= Max(a.x, b.x) + 0.001f &&
+           p.y >= Min(a.y, b.y) - 0.001f && p.y <= Max(a.y, b.y) + 0.001f;
+}
+
+function S32
+DemoUI_Sign(F32 value)
+{
+    return value > 0.001f ? 1 : (value < -0.001f ? -1 : 0);
+}
+
+function B8
+DemoUI_SegmentsIntersect(Vec2F32 a, Vec2F32 b, Vec2F32 c, Vec2F32 d)
+{
+    F32 c1 = DemoUI_Cross(a, b, c);
+    F32 c2 = DemoUI_Cross(a, b, d);
+    F32 c3 = DemoUI_Cross(c, d, a);
+    F32 c4 = DemoUI_Cross(c, d, b);
+
+    S32 s1 = DemoUI_Sign(c1);
+    S32 s2 = DemoUI_Sign(c2);
+    S32 s3 = DemoUI_Sign(c3);
+    S32 s4 = DemoUI_Sign(c4);
+
+    if(s1 * s2 < 0 && s3 * s4 < 0)
+    {
+        return true;
+    }
+
+    if(s1 == 0 && DemoUI_PointOnSegment(a, b, c)) return true;
+    if(s2 == 0 && DemoUI_PointOnSegment(a, b, d)) return true;
+    if(s3 == 0 && DemoUI_PointOnSegment(c, d, a)) return true;
+    if(s4 == 0 && DemoUI_PointOnSegment(c, d, b)) return true;
+    return false;
+}
+
+// simple polygon check: nonzero area and no crossings between non-adjacent
+// edges. concave and both windings are fine.
+function DemoNotice
+DemoUI_CheckPolygon(Vec2F32 *pts, U32 count)
+{
+    if(count < 3)
+    {
+        return DemoNotice_NeedMore;
+    }
+
+    F32 area2 = 0.0f;
+    for(U32 i = 0; i < count; i += 1)
+    {
+        U32 j = (i + 1) % count;
+        area2 += pts[i].x * pts[j].y - pts[j].x * pts[i].y;
+    }
+    if(Abs(area2) < 0.05f)
+    {
+        return DemoNotice_Degenerate;
+    }
+
+    for(U32 i = 0; i < count; i += 1)
+    {
+        Vec2F32 a = pts[i];
+        Vec2F32 b = pts[(i + 1) % count];
+
+        for(U32 j = i + 1; j < count; j += 1)
+        {
+            if(j == i + 1) continue;
+            if(i == 0 && j == count - 1) continue;
+
+            Vec2F32 c = pts[j];
+            Vec2F32 d = pts[(j + 1) % count];
+            if(DemoUI_SegmentsIntersect(a, b, c, d))
+            {
+                return DemoNotice_SelfIntersect;
+            }
+        }
+    }
+
+    return DemoNotice_None;
+}
+
+function String8
+DemoUI_NoticeText(void)
+{
+    switch(g_demo_notice)
+    {
+        case DemoNotice_NeedMore:      return S("Faltan vértices (mín. 3).");
+        case DemoNotice_Degenerate:    return S("Polígono degenerado.");
+        case DemoNotice_SelfIntersect: return S("El polígono se cruza.");
+        case DemoNotice_Full:          return S("Sin espacio para más polígonos.");
+        default:                       return S("");
+    }
+}
+
+function B8
+DemoUI_AppendPoly(Vec2F32 *pts, U32 count, Vec4F32 color)
+{
+    if(count < 3 || count > DEMO_MAX_POLY_VERTS ||
+       g_demo_poly_count >= DEMO_MAX_POLYS ||
+       g_demo_point_count + count > DEMO_MAX_POINTS)
+    {
+        g_demo_notice = DemoNotice_Full;
+        return false;
+    }
+
+    U32 first = g_demo_point_count;
+    for(U32 i = 0; i < count; i += 1)
+    {
+        g_demo_points[g_demo_point_count++] = pts[i];
+    }
+
+    DemoPoly *poly = &g_demo_polys[g_demo_poly_count++];
+    poly->first = first;
+    poly->count = count;
+    poly->color = color;
+    return true;
+}
+
+function void
+DemoUI_ResetDoc(void)
+{
+    g_demo_poly_count = 0;
+    g_demo_point_count = 0;
+    g_demo_active_count = 0;
+    g_demo_notice = DemoNotice_None;
+}
+
+function void
+DemoUI_AddSample(Vec2F32 *pts, U32 count, Vec4F32 color)
+{
+    if(DemoUI_CheckPolygon(pts, count) == DemoNotice_None)
+    {
+        DemoUI_AppendPoly(pts, count, color);
+    }
+}
+
+function void
+DemoUI_AddVertex(Vec2F32 p)
+{
+    if(g_demo_active_count == 0)
+    {
+        if(g_demo_poly_count >= DEMO_MAX_POLYS ||
+           g_demo_point_count + 3 > DEMO_MAX_POINTS)
+        {
+            g_demo_notice = DemoNotice_Full;
+            return;
+        }
+        g_demo_active_color = g_demo_color;
+        g_demo_notice = DemoNotice_None;
+    }
+
+    if(g_demo_active_count >= DEMO_MAX_POLY_VERTS)
+    {
+        g_demo_notice = DemoNotice_Full;
+        return;
+    }
+
+    if(g_demo_active_count > 0)
+    {
+        Vec2F32 last = g_demo_active_points[g_demo_active_count - 1];
+        Vec2F32 d = Vec2F32_Sub(p, last);
+        F32 zoom = g_demo_canvas.zoom > 0.0001f ? g_demo_canvas.zoom : 1.0f;
+        if((d.x * d.x + d.y * d.y) * zoom * zoom < 16.0f)
+        {
+            return;
+        }
+    }
+
+    g_demo_active_points[g_demo_active_count++] = p;
+    g_demo_notice = DemoNotice_None;
+}
+
+function B8
+DemoUI_TryClosePolygon(void)
+{
+    DemoNotice check = DemoUI_CheckPolygon(g_demo_active_points, g_demo_active_count);
+    if(check != DemoNotice_None)
+    {
+        g_demo_notice = check;
+        return false;
+    }
+
+    if(!DemoUI_AppendPoly(g_demo_active_points, g_demo_active_count, g_demo_active_color))
+    {
+        return false;
+    }
+
+    g_demo_active_count = 0;
+    g_demo_notice = DemoNotice_None;
+    return true;
+}
+
+function void
+DemoUI_UndoLastPoly(void)
+{
+    if(g_demo_poly_count == 0)
+    {
+        return;
+    }
+
+    DemoPoly *last = &g_demo_polys[g_demo_poly_count - 1];
+    g_demo_point_count = last->first;
+    g_demo_poly_count -= 1;
+    g_demo_notice = DemoNotice_None;
+}
+
+function void
+DemoUI_Clear(void)
+{
+    DemoUI_ResetDoc();
+}
+
+function void
+DemoUI_DrawCanvas(R_DrawList *dl, UI_CanvasView view, Rng2F32 clip, void *user)
+{
+    (void)clip;
+    (void)user;
+
+    //- closed polygons
+    for(U32 p = 0; p < g_demo_poly_count; p += 1)
+    {
+        DemoPoly *poly = &g_demo_polys[p];
+        U32 count = poly->count;
+        if(count < 3 || count > DEMO_MAX_POLY_VERTS) continue;
+
+        Vec2F32 screen[DEMO_MAX_POLY_VERTS];
+        for(U32 i = 0; i < count; i += 1)
+        {
+            screen[i] = UI_CanvasWorldToScreen(view, g_demo_points[poly->first + i]);
+        }
+
+        R_PushPolygonFill(dl, screen, count, poly->color);
+        R_PushPolyline(dl, screen, count, true, 1.5f, V4(0.02f, 0.02f, 0.03f, 0.70f));
+    }
+
+    //- polygon being edited
+    if(g_demo_active_count > 0)
+    {
+        Vec2F32 screen[DEMO_MAX_POLY_VERTS];
+        for(U32 i = 0; i < g_demo_active_count; i += 1)
+        {
+            screen[i] = UI_CanvasWorldToScreen(view, g_demo_active_points[i]);
+        }
+
+        if(g_demo_active_count >= 3 &&
+           DemoUI_CheckPolygon(g_demo_active_points, g_demo_active_count) == DemoNotice_None)
+        {
+            Vec4F32 fill = g_demo_active_color;
+            fill.a *= 0.35f;
+            R_PushPolygonFill(dl, screen, g_demo_active_count, fill);
+        }
+
+        R_PushPolyline(dl, screen, g_demo_active_count, false, 1.5f,
+                       V4(1.0f, 1.0f, 1.0f, 0.85f));
+
+        if(g_demo_mouse_over)
+        {
+            Vec2F32 mouse_screen = UI_CanvasWorldToScreen(view, g_demo_mouse_world);
+            R_PushLine(dl, screen[g_demo_active_count - 1], mouse_screen, 1.5f,
+                       V4(1.0f, 1.0f, 1.0f, 0.75f));
+            if(g_demo_active_count >= 2)
+            {
+                R_PushLine(dl, mouse_screen, screen[0], 1.5f,
+                           V4(1.0f, 1.0f, 1.0f, 0.45f));
+            }
+        }
+
+        for(U32 i = 0; i < g_demo_active_count; i += 1)
+        {
+            Vec2F32 p = screen[i];
+            B8 hot = (B8)(i == 0 && g_demo_close_hint);
+            F32 outer = hot ? 13.0f : 9.0f;
+            F32 inner = hot ? 8.0f : 5.0f;
+
+            R_PushRect(dl, Rng2F32_FromXYWH(p.x - outer * 0.5f, p.y - outer * 0.5f, outer, outer),
+                       V4(0.0f, 0.0f, 0.0f, 0.90f));
+            R_PushRect(dl, Rng2F32_FromXYWH(p.x - inner * 0.5f, p.y - inner * 0.5f, inner, inner),
+                       hot ? g_ui_accent : V4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+    }
+}
+
+function void
+DemoUI_Init(void)
+{
+    char image_path[MAX_PATH];
+    App_Path(image_path, sizeof(image_path), "..\\assets\\images\\mc.jpg");
+    String8 image_path8 = String8_FromCString(image_path);
+    ErrorStatus image_err = {};
+    if(!D3D11_TextureLoadImage(image_path8, false, &g_demo_image, &image_err))
+    {
+        ErrorStatus_AddContext(&image_err, "DemoUI_Init");
+        ErrorStatus_Report(&image_err);
+        Log_WriteF(LogLevel_Warn, "[demo] no se pudo cargar mc.jpg; el fondo usara solo color");
+    }
+
+    DemoUI_ResetDoc();
+
+    Vec2F32 tri[] = {V2(50.0f, 50.0f), V2(170.0f, 40.0f), V2(110.0f, 150.0f)};
+    DemoUI_AddSample(tri, ArrayCount(tri), V4(0.95f, 0.45f, 0.15f, 0.55f));
+
+    Vec2F32 concave[] = {
+        V2(420.0f, 50.0f), V2(540.0f, 70.0f), V2(580.0f, 130.0f),
+        V2(520.0f, 120.0f), V2(500.0f, 190.0f), V2(450.0f, 140.0f),
+        V2(400.0f, 120.0f)
+    };
+    DemoUI_AddSample(concave, ArrayCount(concave), V4(0.20f, 0.55f, 0.95f, 0.65f));
+
+    Vec2F32 quad[] = {V2(480.0f, 300.0f), V2(610.0f, 280.0f),
+                      V2(600.0f, 390.0f), V2(500.0f, 400.0f)};
+    DemoUI_AddSample(quad, ArrayCount(quad), V4(0.25f, 0.75f, 0.45f, 0.55f));
+
+    g_demo_notice = DemoNotice_None;
+}
+
+function void
+DemoUI_Shutdown(void)
+{
+    D3D11_TextureRelease(&g_demo_image);
+}
+
+function void
+DemoUI_Build(void)
+{
+    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPad(0.0f);
+    UI_SetNextGap(0.0f);
+
+    UI_Box *shell = UI_BoxMake(UI_BoxFlag_LayoutRow, S("###demo_shell"));
+    UI_Parent(shell)
+    {
+        //- barra lateral: selector de color y controles del documento
+        UI_SetNextPrefSize(Axis2_X, UI_Px(340.0f, 1.0f));
+        UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
+        UI_SetNextPad(UI_Em(0.9f));
+        UI_SetNextGap(UI_Em(0.6f));
+        UI_SetNextBg(V4(0.070f, 0.080f, 0.100f, 1.0f));
+        UI_SetNextBorderColor(V4(0.30f, 0.34f, 0.40f, 1.0f));
+
+        UI_Box *sidebar = UI_BoxMake(UI_BoxFlag_DrawBackground |
+                                     UI_BoxFlag_DrawBorder |
+                                     UI_BoxFlag_Clip,
+                                     S("###demo_sidebar"));
+        UI_Parent(sidebar)
+        {
+            UI_TextSize(22.0f)
+            {
+                UI_Text(S("Polígonos 2D"));
+            }
+
+            UI_ColorPicker(UI_KeyFromString(sidebar->key, S("###color_picker")),
+                           &g_demo_color_state, &g_demo_color, true);
+
+            UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.1f, 1.0f));
+            UI_SetNextPad(0.0f);
+            UI_SetNextBackground(UI_BackgroundColor(g_demo_color));
+            UI_BoxMake(UI_BoxFlag_DrawBorder, S("###current_color"));
+
+            UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.4f, 0.0f));
+            UI_SetNextPad(0.0f);
+            UI_SetNextGap(UI_Em(0.5f));
+            UI_Box *options = UI_BoxMake(UI_BoxFlag_LayoutRow, S("###demo_options"));
+            UI_Parent(options)
+            {
+                UI_Checkbox(&g_demo_use_image_bg, S("Fondo imagen"));
+                UI_Checkbox(&g_demo_show_legacy, S("Widgets"));
+            }
+
+            UI_TextSize(15.0f)
+            {
+                UI_Text(S("Clic: vértice · Enter: cerrar"));
+                UI_Text(S("Esc cancela · Retroceso borra"));
+                UI_Text(S("Arrastra: pan · Rueda: zoom"));
+            }
+
+            UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.5f, 0.0f));
+            UI_SetNextPad(0.0f);
+            UI_SetNextGap(UI_Em(0.5f));
+            UI_Box *actions = UI_BoxMake(UI_BoxFlag_LayoutRow, S("###demo_actions"));
+            UI_Parent(actions)
+            {
+                if(UI_SigClicked(UI_Button(S("Deshacer"))))
+                {
+                    DemoUI_UndoLastPoly();
+                }
+                if(UI_SigClicked(UI_Button(S("Limpiar"))))
+                {
+                    DemoUI_Clear();
+                }
+            }
+
+            if(g_demo_notice != DemoNotice_None)
+            {
+                UI_Text(DemoUI_NoticeText());
+            }
+            else
+            {
+                UI_Text(String8_Format(g_ui.frame_arena, "polígonos: %u", g_demo_poly_count));
+            }
+        }
+
+        //- área principal: canvas con la imagen como fondo en espacio del mundo
+        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+        UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
+        UI_SetNextPad(0.0f);
+        UI_Box *canvas_host = UI_BoxMake(0, S("###demo_canvas_host"));
+        UI_Parent(canvas_host)
+        {
+            UI_CanvasOpt opt = {};
+            opt.world_bounds = Rng2F32_FromXYWH(0.0f, 0.0f, DEMO_WORLD_WIDTH, DEMO_WORLD_HEIGHT);
+
+            Vec4F32 fallback = V4(0.045f, 0.050f, 0.065f, 1.0f);
+            if(g_demo_use_image_bg)
+            {
+                opt.background = UI_BackgroundColorImage(
+                    fallback,
+                    UI_ImageMake(&g_demo_image,
+                                 Rng2F32_FromXYWH(0.0f, 0.0f, 1.0f, 1.0f),
+                                 V4(1.0f, 1.0f, 1.0f, 1.0f),
+                                 UI_ImageFit_Contain));
+            }
+            else
+            {
+                opt.background = UI_BackgroundColor(fallback);
+            }
+            opt.fit_on_init = true;
+
+            UI_CanvasInput canvas_in = UI_Canvas(
+                UI_KeyFromString(canvas_host->key, S("###canvas")),
+                &g_demo_canvas, opt, DemoUI_DrawCanvas, null);
+
+            g_demo_mouse_world = canvas_in.mouse_world;
+            g_demo_mouse_over = (B8)(canvas_in.hovered && DemoUI_PointInWorld(canvas_in.mouse_world));
+
+            F32 zoom = g_demo_canvas.zoom > 0.0001f ? g_demo_canvas.zoom : 1.0f;
+            F32 close_radius = 10.0f / zoom;
+            B8 near_first = false;
+            if(canvas_in.hovered && g_demo_active_count >= 1)
+            {
+                Vec2F32 d = Vec2F32_Sub(canvas_in.mouse_world, g_demo_active_points[0]);
+                near_first = (d.x * d.x + d.y * d.y) <= close_radius * close_radius;
+            }
+            g_demo_close_hint = (B8)(near_first && g_demo_active_count >= 3);
+
+            if(canvas_in.clicked)
+            {
+                if(near_first)
+                {
+                    if(g_demo_active_count >= 3)
+                    {
+                        DemoUI_TryClosePolygon();
+                    }
+                    else
+                    {
+                        g_demo_notice = DemoNotice_NeedMore;
+                    }
+                }
+                else if(DemoUI_PointInWorld(canvas_in.mouse_world))
+                {
+                    DemoUI_AddVertex(canvas_in.mouse_world);
+                }
+            }
+
+            if(canvas_in.focused)
+            {
+                for(U32 i = 0; i < g_ui.event_count; i += 1)
+                {
+                    if(g_ui.event_eaten[i]) continue;
+
+                    UI_Event *ev = &g_ui.events[i];
+                    if(ev->kind != UI_EventKind_Key) continue;
+
+                    B8 handled = true;
+                    switch(ev->key)
+                    {
+                        case VK_RETURN:
+                        {
+                            if(g_demo_active_count > 0)
+                            {
+                                DemoUI_TryClosePolygon();
+                            }
+                            else
+                            {
+                                handled = false;
+                            }
+                        } break;
+
+                        case VK_ESCAPE:
+                        {
+                            if(g_demo_active_count > 0)
+                            {
+                                g_demo_active_count = 0;
+                                g_demo_notice = DemoNotice_None;
+                            }
+                            else
+                            {
+                                handled = false;
+                            }
+                        } break;
+
+                        case VK_BACK:
+                        {
+                            if(g_demo_active_count > 0)
+                            {
+                                g_demo_active_count -= 1;
+                                g_demo_notice = DemoNotice_None;
+                            }
+                            else
+                            {
+                                handled = false;
+                            }
+                        } break;
+
+                        default: handled = false; break;
+                    }
+
+                    if(handled)
+                    {
+                        g_ui.event_eaten[i] = true;
+                        g_ui.key_events_eaten += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if(g_demo_show_legacy)
+    {
+        DemoUI_BuildLegacyPanel();
+    }
+}

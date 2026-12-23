@@ -1,0 +1,4 @@
+BUILD.out/
+*.exe
+*.log
+*.png

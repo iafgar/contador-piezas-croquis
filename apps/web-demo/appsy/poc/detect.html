@@ -1,0 +1,223 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  html,body{margin:0;background:#fff;font:12px/1.3 sans-serif}
+  #wrap{position:relative}
+  canvas{display:block}
+  #hud{position:absolute;left:8px;top:8px;background:#fff;border:1px solid #999;padding:6px 8px;font:12px monospace;white-space:pre}
+</style></head>
+<body>
+<div id="wrap"><canvas id="c"></canvas><div id="hud">detectando…</div></div>
+<script>
+const SRC = new Image();
+SRC.onload = () => {
+  try { run(); }
+  catch(e){
+    const hud = document.getElementById('hud');
+    hud.textContent = e.name === 'SecurityError'
+      ? 'Esta prueba necesita acceso a píxeles.\nÁbrela con el lanzador de la app\no con:\nchrome --allow-file-access-from-files detect.html'
+      : 'ERROR: '+e.message+'\n'+e.stack;
+    document.title = 'ERR '+e.message;
+    console.error(e);
+  }
+};
+SRC.src = 'croquis.png';
+
+function run(){
+  const crop = {x:10, y:130, w:1200, h:600};
+  const W = 1000;
+  const H = Math.round(crop.h * W / crop.w);
+  const canvas = document.getElementById('c');
+  canvas.width = W; canvas.height = H + 40;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(SRC, crop.x, crop.y, crop.w, crop.h, 0, 0, W, H);
+  const img = ctx.getImageData(0,0,W,H);
+  const d = img.data, N = W*H;
+
+  const mode = new URLSearchParams(location.search).get('mode') || 'graybar';
+  let masks;
+  if (mode === 'gray' || mode === 'graybar') {
+    const gm = new Uint8Array(N);
+    const barrier = new Uint8Array(N);
+    for (let i=0,p=0;i<N;i++,p+=4){
+      const r=d[p], g=d[p+1], b=d[p+2];
+      const mx=Math.max(r,g,b), mn=Math.min(r,g,b), sat=(mx-mn)/(mx||1);
+      const L=0.299*r+0.587*g+0.114*b;
+      if (L>145 && L<242 && sat<0.25) gm[i]=1;
+      if ((r-g>20 && r-b>20) || (g-r>20 && g-b>20)) barrier[i]=1;
+    }
+    if (mode === 'graybar') {
+      const bd = dilate(barrier,W,H);
+      for (let i=0;i<N;i++) if (bd[i]) gm[i]=0;
+    }
+    masks = [[gm,'gray',[60,60,60]]];
+  } else {
+    let red = new Uint8Array(N), green = new Uint8Array(N);
+    for (let i=0,p=0;i<N;i++,p+=4){
+      const r=d[p], g=d[p+1], b=d[p+2];
+      // red family: red-dominant (catches pale and saturated reds)
+      if (r-g>12 && r-b>12 && r>110) red[i]=1;
+      // green family: green-dominant (excludes cyan: g-b small)
+      if (g-r>6 && g-b>6 && g>110) green[i]=1;
+    }
+    if (mode === 'open') { red = openMask(red,W,H); green = openMask(green,W,H); }
+    masks = [[red,'red',[228,30,30]],[green,'green',[20,160,50]]];
+  }
+
+  const t0 = performance.now();
+  const cands = [];
+  for (const [mask, kind, color] of masks) {
+    const seen = new Uint8Array(N);
+    const stack = new Int32Array(N);
+    for (let s=0;s<N;s++){
+      if (!mask[s] || seen[s]) continue;
+      // flood fill
+      let top=0; stack[top++]=s; seen[s]=1;
+      const pts=[]; let minx=1e9,miny=1e9,maxx=-1,maxy=-1;
+      while(top){
+        const q=stack[--top];
+        const x=q%W, y=(q/W)|0;
+        pts.push(x,y);
+        if(x<minx)minx=x; if(x>maxx)maxx=x;
+        if(y<miny)miny=y; if(y>maxy)maxy=y;
+        // 8-neighbours
+        const x0=Math.max(0,x-1), x1=Math.min(W-1,x+1);
+        const y0=Math.max(0,y-1), y1=Math.min(H-1,y+1);
+        for(let yy=y0;yy<=y1;yy++){
+          const row=yy*W;
+          for(let xx=x0;xx<=x1;xx++){
+            const n=row+xx;
+            if(mask[n] && !seen[n]){ seen[n]=1; stack[top++]=n; }
+          }
+        }
+      }
+      const bw=maxx-minx+1, bh=maxy-miny+1;
+      if(bw<18 || bh<12) continue;
+      const hull = convexHull(pts);
+      if(hull.length<3) continue;
+      const poly = simplifyClosed(hull, 3.0);
+      if(poly.length<3 || poly.length>10) continue;
+      const area = Math.abs(polyArea(poly));
+      const boxA = bw*bh;
+      if(area<900 || area>0.06*N) continue;
+      if(area/boxA < 0.45) continue;
+      // reject long thin dimension/text artifacts
+      if (bw/bh>14 || bh/bw>14) continue;
+      cands.push({kind, color, poly, area, boxA, hull:hull.length, bw, bh});
+    }
+  }
+  const ms = Math.round(performance.now()-t0);
+
+  // draw
+  let i=0;
+  ctx.lineWidth=1.5;
+  for (const c of cands){
+    i++;
+    ctx.beginPath();
+    c.poly.forEach(([x,y],k)=> k?ctx.lineTo(x,y):ctx.moveTo(x,y));
+    ctx.closePath();
+    ctx.fillStyle = c.kind==='red' ? 'rgba(255,0,0,0.20)' : c.kind==='green' ? 'rgba(0,180,60,0.20)' : 'rgba(0,0,0,0.18)';
+    ctx.fill();
+    ctx.strokeStyle = c.kind==='red' ? '#e00000' : c.kind==='green' ? '#00a030' : '#333';
+    ctx.stroke();
+    const cx = c.poly.reduce((s,p)=>s+p[0],0)/c.poly.length;
+    const cy = c.poly.reduce((s,p)=>s+p[1],0)/c.poly.length;
+    ctx.fillStyle='#000';
+    ctx.font='bold 11px monospace';
+    ctx.fillText(i+' ('+c.poly.length+'v)', cx-12, cy+4);
+  }
+  ctx.fillStyle='#fff'; ctx.fillRect(0,H,W,40);
+  ctx.fillStyle='#000'; ctx.font='13px monospace';
+  const nr = cands.filter(c=>c.kind==='red').length;
+  const ng = cands.filter(c=>c.kind==='green').length;
+  const ngr = cands.filter(c=>c.kind==='gray').length;
+  const label = mode==='gray' ? `grises ${ngr}` : `rojo ${nr} / verde ${ng}`;
+  ctx.fillText(`[${mode}] candidatos: ${cands.length}  (${label})  ·  ${ms} ms  ·  ${W}x${H}`, 10, H+24);
+  document.getElementById('hud').textContent = `[${mode}] candidatos: ${cands.length} (${label})\n${ms} ms`;
+  document.title = `done ${mode} ${cands.length}`;
+}
+function dilate(mask, W, H){
+  const o = new Uint8Array(mask.length);
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+    if (!mask[y*W+x]) continue;
+    for (let dy=-1;dy<=1;dy++) for (let dx=-1;dx<=1;dx++){
+      const xx=x+dx, yy=y+dy;
+      if (xx>=0&&yy>=0&&xx<W&&yy<H) o[yy*W+xx]=1;
+    }
+  }
+  return o;
+}
+function openMask(mask, W, H){
+  const e = new Uint8Array(mask.length);
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+    const i=y*W+x;
+    if (!mask[i]) continue;
+    let keep=1;
+    for (let dy=-1;dy<=1 && keep;dy++) for (let dx=-1;dx<=1;dx++){
+      const xx=x+dx, yy=y+dy;
+      if (xx<0||yy<0||xx>=W||yy>=H||!mask[yy*W+xx]) { keep=0; break; }
+    }
+    e[i]=keep;
+  }
+  const o = new Uint8Array(mask.length);
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+    if (!e[y*W+x]) continue;
+    for (let dy=-1;dy<=1;dy++) for (let dx=-1;dx<=1;dx++){
+      const xx=x+dx, yy=y+dy;
+      if (xx>=0&&yy>=0&&xx<W&&yy<H) o[yy*W+xx]=1;
+    }
+  }
+  return o;
+}
+function convexHull(flat){
+  const pts=[];
+  for(let i=0;i<flat.length;i+=2) pts.push([flat[i],flat[i+1]]);
+  pts.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const lo=[];
+  for(const p of pts){ while(lo.length>=2 && cross(lo[lo.length-2],lo[lo.length-1],p)<=0) lo.pop(); lo.push(p); }
+  const up=[];
+  for(let i=pts.length-1;i>=0;i--){ const p=pts[i]; while(up.length>=2 && cross(up[up.length-2],up[up.length-1],p)<=0) up.pop(); up.push(p); }
+  lo.pop(); up.pop();
+  return lo.concat(up);
+}
+function simplifyClosed(poly, eps){
+  if(poly.length<=4) return poly;
+  // start at the point farthest from centroid (a corner)
+  let cx=0,cy=0; for(const p of poly){cx+=p[0];cy+=p[1];} cx/=poly.length; cy/=poly.length;
+  let si=0, best=-1;
+  for(let i=0;i<poly.length;i++){ const dx=poly[i][0]-cx, dy=poly[i][1]-cy, dd=dx*dx+dy*dy; if(dd>best){best=dd;si=i;} }
+  const ring = poly.slice(si).concat(poly.slice(0,si), [poly[si]]);
+  const out = rdp(ring, eps);
+  out.pop(); // remove repeated start
+  return out;
+}
+function rdp(pts, eps){
+  if(pts.length<3) return pts;
+  const a=pts[0], b=pts[pts.length-1];
+  let dmax=0, idx=0;
+  for(let i=1;i<pts.length-1;i++){
+    const d=perp(pts[i],a,b);
+    if(d>dmax){dmax=d;idx=i;}
+  }
+  if(dmax>eps){
+    const l=rdp(pts.slice(0,idx+1),eps);
+    const r=rdp(pts.slice(idx),eps);
+    return l.slice(0,-1).concat(r);
+  }
+  return [a,b];
+}
+function perp(p,a,b){
+  const dx=b[0]-a[0], dy=b[1]-a[1];
+  const len=Math.hypot(dx,dy)||1;
+  return Math.abs((p[0]-a[0])*dy-(p[1]-a[1])*dx)/len;
+}
+function polyArea(poly){
+  let a=0;
+  for(let i=0,n=poly.length;i<n;i++){
+    const p=poly[i], q=poly[(i+1)%n];
+    a += p[0]*q[1]-q[0]*p[1];
+  }
+  return a/2;
+}
+</script>
+</body></html>
