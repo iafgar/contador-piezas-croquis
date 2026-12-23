@@ -1,43 +1,10 @@
 #pragma once
 
-// Basic application shell for milestone 4: topbar, tab strip, empty states,
-// empty panel layout, toasts and confirmation modal.
+// Segunda mitad del shell: empty states, topbar/tabs, composición de paneles,
+// toasts y confirmación modal. El árbol, canvas, bandeja e inspector viven en
+// sus propios headers (hito 5-7).
 
 #include "app.h"
-
-typedef struct UiShellCounts
-{
-    U32 edificios;
-    U32 plantas;
-    U32 bloques;
-    U32 croquis;
-    U32 piezas;
-} UiShellCounts;
-
-function UiShellCounts
-UiShell_CountModel(const DocModel *model)
-{
-    UiShellCounts counts = {};
-    if(!model) return counts;
-    const Proyecto *project = &model->proyecto;
-    counts.edificios = project->edificio_count;
-    for(U32 ei = 0; ei < project->edificio_count; ei += 1)
-    {
-        const Edificio *e = &project->edificios[ei];
-        counts.plantas += e->planta_count;
-        counts.bloques += e->bloque_count;
-        for(U32 bi = 0; bi < e->bloque_count; bi += 1)
-        {
-            const Bloque *b = &e->bloques[bi];
-            counts.croquis += b->croquis_count;
-            for(U32 ci = 0; ci < b->croquis_count; ci += 1)
-            {
-                counts.piezas += b->croquis[ci].pieza_count;
-            }
-        }
-    }
-    return counts;
-}
 
 function Vec4F32
 UiShell_SaveColor(DocSaveState state)
@@ -94,18 +61,6 @@ UiShell_Breadcrumb(Arena *arena, Doc *doc)
     String8 cn = ModelStr512_View(&c->nombre);
     return String8_Format(arena, "%.*s / %.*s / %.*s", (int)en.len, (char *)en.data,
                           (int)bn.len, (char *)bn.data, (int)cn.len, (char *)cn.data);
-}
-
-function void
-UiShell_PanelHeader(String8 title, Vec4F32 color, F32 size)
-{
-    UI_TextColor(color)
-    {
-        UI_TextSize(size)
-        {
-            UI_Text(title);
-        }
-    }
 }
 
 function void
@@ -372,191 +327,76 @@ UiShell_Tabs(App *app, AppUiAction *action)
 }
 
 function void
-UiShell_Sidebar(App *app, AppUiAction *action)
+UiShell_EmptyHost(App *app, AppUiAction *action)
 {
     Doc *doc = App_ActiveDoc(app);
-    F32 viewport_w = Rng2F32_Width(g_ui.viewport);
-    F32 sidebar_w = (viewport_w <= 1250.0f) ? 240.0f : 286.0f;
-
-    UI_SetNextPrefSize(Axis2_X, UI_Px(sidebar_w, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPadding(UI_InsetsMake(12.0f, 12.0f, 12.0f, 12.0f));
-    UI_SetNextGap(8.0f);
-    UI_SetNextLayoutKind(UI_Layout_Column);
-    UI_SetNextBg(Theme_Panel);
-    UI_SetNextBorderColor(Theme_Line);
-
-    UI_Box *sidebar = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
-                                 S("###sidebar"));
-    UI_Parent(sidebar)
-    {
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextLayoutKind(UI_Layout_Row);
-        UI_SetNextAlign(Axis2_Y, UI_Align_Center);
-        UI_SetNextGap(6.0f);
-        UI_SetNextPad(0.0f);
-        UI_Box *header = UI_BoxMake(0, S("###sidebar_header"));
-        UI_Parent(header)
-        {
-            UiShell_PanelHeader(S("Estructura"), Theme_Text, 16.0f);
-
-            UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-            UI_SetNextPrefSize(Axis2_Y, UI_Px(1.0f, 0.0f));
-            UI_SetNextPad(0.0f);
-            UI_BoxMake(0, S("###sidebar_header_fill"));
-
-            UI_SetNextHoverText(S("Nuevo edificio"));
-            if(UI_SigClicked(Theme_ButtonGhost(S("+##side_add_edif"), doc == null)))
-            {
-                action->kind = AppAction_AddEdificio;
-            }
-        }
-
-        if(!doc)
-        {
-            UI_TextSize(12.0f)
-            {
-                UI_TextColor(Theme_Muted)
-                {
-                    UI_Text(S("Sin documento abierto."));
-                    UI_Text(S("Creá o abrí un .cbor para empezar."));
-                }
-            }
-        }
-        else if(doc->model.proyecto.edificio_count == 0)
-        {
-            UI_TextSize(12.0f)
-            {
-                UI_TextColor(Theme_Muted)
-                {
-                    UI_Text(S("Todavía no hay edificios."));
-                }
-            }
-        }
-        else
-        {
-            UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-            UI_SetNextPrefSize(Axis2_Y, UI_Fill(1.0f, 1.0f));
-            UI_SetNextPad(0.0f);
-            UI_SetNextGap(4.0f);
-            UI_SetNextLayoutKind(UI_Layout_Column);
-            UI_Box *list = UI_BoxMake(UI_BoxFlag_ScrollY | UI_BoxFlag_AllowOverflowY | UI_BoxFlag_Clip,
-                                      S("###sidebar_list"));
-            UI_Parent(list)
-            {
-                Proyecto *project = &doc->model.proyecto;
-                for(U32 i = 0; i < project->edificio_count; i += 1)
-                {
-                    Edificio *e = &project->edificios[i];
-                    B8 selected = (e->id == doc->ui.sel_edificio);
-                    String8 name = ModelStr512_View(&e->nombre);
-
-                    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-                    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-                    UI_SetNextPadding(UI_InsetsMake(8.0f, 6.0f, 8.0f, 6.0f));
-                    UI_SetNextBg(selected ? Theme_Alpha(Theme_Accent, 0.14f) : Theme_Alpha(Theme_Panel, 0.0f));
-                    UI_SetNextBorderColor(selected ? Theme_Alpha(Theme_Accent, 0.55f) : Theme_Alpha(Theme_Line, 0.0f));
-                    UI_SetNextTextColor(selected ? Theme_Text : Theme_Muted);
-                    UI_TextSize(13.0f)
-                    {
-                        UI_Box *row = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
-                                                 UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                                 UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
-                                                 UI_BoxFlag_Clip,
-                                                 String8_Format(g_ui.frame_arena, "%.*s###edif_%llu",
-                                                                (int)name.len, (char *)name.data,
-                                                                (unsigned long long)e->id));
-                        if(UI_SigClicked(UI_SignalFromBox(row)))
-                        {
-                            action->kind = AppAction_SelectEdificio;
-                            action->id = e->id;
-                        }
-                    }
-                }
-                UI_Scrollbar(list, Axis2_Y);
-            }
-        }
-    }
-}
-
-function void
-UiShell_Center(App *app, AppUiAction *action)
-{
-    Doc *doc = App_ActiveDoc(app);
-
-    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_Fill(1.0f, 1.0f));
     UI_SetNextPad(0.0f);
-    UI_SetNextGap(0.0f);
-    UI_SetNextLayoutKind(UI_Layout_Column);
-    UI_Box *center = UI_BoxMake(0, S("###center"));
-    UI_Parent(center)
+    UI_SetNextLayoutKind(UI_Layout_Overlay);
+    UI_SetNextAlign(Axis2_X, UI_Align_Center);
+    UI_SetNextAlign(Axis2_Y, UI_Align_Center);
+    UI_SetNextBg(Theme_Bg);
+    UI_Box *host = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_Clip, S("###canvas_host"));
+    UI_Parent(host)
     {
-        // Main canvas placeholder.
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Fill(1.0f, 1.0f));
-        UI_SetNextPad(0.0f);
-        UI_SetNextLayoutKind(UI_Layout_Overlay);
+        UI_SetNextSelfAlign(Axis2_X, UI_Align_Center);
+        UI_SetNextSelfAlign(Axis2_Y, UI_Align_Center);
+        UI_SetNextPrefSize(Axis2_X, UI_Px(580.0f, 1.0f));
+        UI_SetNextPad(UI_Em(1.4f));
+        UI_SetNextGap(UI_Em(0.65f));
+        UI_SetNextLayoutKind(UI_Layout_Column);
         UI_SetNextAlign(Axis2_X, UI_Align_Center);
-        UI_SetNextAlign(Axis2_Y, UI_Align_Center);
-        UI_SetNextBg(Theme_Bg);
-        UI_Box *canvas_host = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_Clip,
-                                         S("###canvas_host"));
-        UI_Parent(canvas_host)
+        UI_SetNextBg(Theme_Panel);
+        UI_SetNextBorderColor(Theme_Line);
+        UI_Box *card = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
+                                  S("###center_card"));
+        UI_Parent(card)
         {
-            UI_SetNextPrefSize(Axis2_X, UI_Px(560.0f, 1.0f));
-            UI_SetNextPad(UI_Em(1.4f));
-            UI_SetNextGap(UI_Em(0.65f));
-            UI_SetNextLayoutKind(UI_Layout_Column);
-            UI_SetNextAlign(Axis2_X, UI_Align_Center);
-            UI_SetNextBg(Theme_Panel);
-            UI_SetNextBorderColor(Theme_Line);
-
-            UI_Box *card = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
-                                      S("###center_card"));
-            UI_Parent(card)
+            if(!doc)
             {
-                if(!doc)
+                Ui_HeaderText(S("Contador de piezas"), Theme_Text, 22.0f);
+                UI_TextSize(14.0f)
                 {
-                    UiShell_PanelHeader(S("Contador de piezas"), Theme_Text, 22.0f);
-                    UI_TextSize(14.0f)
+                    UI_TextColor(Theme_Muted)
                     {
-                        UI_TextColor(Theme_Muted)
-                        {
-                            UI_Text(S("Creá un documento .cbor o abrí uno existente."));
-                            UI_Text(S("Cada documento vive en su propia pestaña y se autoguarda."));
-                        }
-                    }
-
-                    UI_SetNextPrefSize(Axis2_X, UI_ChildrenSum(0.0f));
-                    UI_SetNextLayoutKind(UI_Layout_Row);
-                    UI_SetNextGap(8.0f);
-                    UI_SetNextPad(0.0f);
-                    UI_Box *row = UI_BoxMake(0, S("###welcome_actions"));
-                    UI_Parent(row)
-                    {
-                        if(UI_SigClicked(Theme_ButtonPrimary(S("Nuevo##welcome_new"), false)))
-                        {
-                            action->kind = AppAction_NewDoc;
-                        }
-                        if(UI_SigClicked(Theme_ButtonNeutral(S("Abrir...##welcome_open"), false)))
-                        {
-                            action->kind = AppAction_OpenDialog;
-                        }
-                        if(UI_SigClicked(Theme_ButtonGhost(S("Cargar ejemplo##welcome_example"), false)))
-                        {
-                            action->kind = AppAction_ShowExample;
-                        }
+                        UI_Text(S("Creá un documento .cbor o abrí uno existente."));
+                        UI_Text(S("Cada documento vive en su propia pestaña y se autoguarda."));
                     }
                 }
-                else if(doc->model.proyecto.edificio_count == 0)
+                UI_SetNextPrefSize(Axis2_X, UI_ChildrenSum(0.0f));
+                UI_SetNextLayoutKind(UI_Layout_Row);
+                UI_SetNextGap(8.0f);
+                UI_SetNextPad(0.0f);
+                UI_Box *row = UI_BoxMake(0, S("###welcome_actions"));
+                UI_Parent(row)
                 {
-                    UiShell_PanelHeader(S("Documento vacío"), Theme_Text, 21.0f);
+                    if(UI_SigClicked(Theme_ButtonPrimary(S("Nuevo##welcome_new"), false)))
+                    {
+                        action->kind = AppAction_NewDoc;
+                    }
+                    if(UI_SigClicked(Theme_ButtonNeutral(S("Abrir...##welcome_open"), false)))
+                    {
+                        action->kind = AppAction_OpenDialog;
+                    }
+                    if(UI_SigClicked(Theme_ButtonGhost(S("Cargar ejemplo##welcome_example"), false)))
+                    {
+                        action->kind = AppAction_ShowExample;
+                    }
+                }
+            }
+            else
+            {
+                Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
+                if(!e) e = doc->model.proyecto.edificio_count ? &doc->model.proyecto.edificios[0] : null;
+                if(!e)
+                {
+                    Ui_HeaderText(S("Documento vacío"), Theme_Text, 21.0f);
                     UI_TextSize(14.0f)
                     {
                         UI_TextColor(Theme_Muted)
                         {
-                            UI_Text(S("Agregá un edificio para empezar a organizar bloques y croquis."));
+                            UI_Text(S("Agregá un edificio para empezar a organizar bloques, croquis y plantas."));
                         }
                     }
                     if(UI_SigClicked(Theme_ButtonPrimary(S("Nuevo edificio##empty_add"), false)))
@@ -566,40 +406,51 @@ UiShell_Center(App *app, AppUiAction *action)
                 }
                 else
                 {
-                    UiShellCounts counts = UiShell_CountModel(&doc->model);
-                    UiShell_PanelHeader(S("Sin croquis seleccionado"), Theme_Text, 21.0f);
+                    Bloque *b = Edificio_FindBloque(e, doc->ui.sel_bloque);
+                    if(!b && e->bloque_count) b = &e->bloques[0];
+                    Ui_HeaderText(S("Sin croquis seleccionado"), Theme_Text, 21.0f);
                     UI_TextSize(14.0f)
                     {
                         UI_TextColor(Theme_Muted)
                         {
+                            String8 ename = ModelStr512_View(&e->nombre);
                             UI_Text(String8_Format(g_ui.frame_arena,
-                                                   "Edificios: %u  ·  Bloques: %u  ·  Croquis: %u  ·  Piezas: %u",
-                                                   counts.edificios, counts.bloques, counts.croquis, counts.piezas));
-                            UI_Text(S("El árbol completo, el canvas y el inspector llegan en el hito 6."));
+                                                   "Edificio: %.*s  ·  Bloques: %u  ·  Croquis: %u  ·  Plantas: %u",
+                                                   (int)ename.len, (char *)ename.data,
+                                                   e->bloque_count, b ? b->croquis_count : 0,
+                                                   e->planta_count));
+                            UI_Text(S("Subí un croquis desde el bloque o creá otro edificio."));
                         }
                     }
-                }
-            }
-        }
-
-        // Pieces tray placeholder.
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Px(170.0f, 1.0f));
-        UI_SetNextPadding(UI_InsetsMake(12.0f, 12.0f, 12.0f, 12.0f));
-        UI_SetNextGap(6.0f);
-        UI_SetNextLayoutKind(UI_Layout_Column);
-        UI_SetNextBg(Theme_Panel);
-        UI_SetNextBorderColor(Theme_Line);
-        UI_Box *tray = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
-                                  S("###pieces_tray"));
-        UI_Parent(tray)
-        {
-            UiShell_PanelHeader(S("Piezas (0)"), Theme_Text, 15.0f);
-            UI_TextSize(12.0f)
-            {
-                UI_TextColor(Theme_Muted)
-                {
-                    UI_Text(S("Las piezas del croquis activo aparecerán en esta lista."));
+                    UI_SetNextPrefSize(Axis2_X, UI_ChildrenSum(0.0f));
+                    UI_SetNextLayoutKind(UI_Layout_Row);
+                    UI_SetNextGap(8.0f);
+                    UI_SetNextPad(0.0f);
+                    UI_Box *row = UI_BoxMake(0, S("###no_croquis_actions"));
+                    UI_Parent(row)
+                    {
+                        if(b)
+                        {
+                            if(UI_SigClicked(Theme_ButtonPrimary(S("Subir croquis##empty_croq"), false)))
+                            {
+                                action->kind = AppAction_AddCroquis;
+                                action->id = e->id;
+                                action->id2 = b->id;
+                            }
+                        }
+                        else
+                        {
+                            if(UI_SigClicked(Theme_ButtonPrimary(S("+ Bloque##empty_bloque"), false)))
+                            {
+                                action->kind = AppAction_AddBloque;
+                                action->id = e->id;
+                            }
+                        }
+                        if(UI_SigClicked(Theme_ButtonNeutral(S("Nuevo edificio##empty_add2"), false)))
+                        {
+                            action->kind = AppAction_AddEdificio;
+                        }
+                    }
                 }
             }
         }
@@ -607,73 +458,30 @@ UiShell_Center(App *app, AppUiAction *action)
 }
 
 function void
-UiShell_Inspector(App *app)
+UiShell_CenterWork(App *app, AppUiAction *action)
 {
     Doc *doc = App_ActiveDoc(app);
-    F32 viewport_w = Rng2F32_Width(g_ui.viewport);
-    F32 inspector_w = (viewport_w <= 1250.0f) ? 300.0f : 344.0f;
+    Edificio *e = null;
+    Bloque *b = null;
+    Croquis *croquis = App_SelectedCroquis(doc, &e, &b);
 
-    UI_SetNextPrefSize(Axis2_X, UI_Px(inspector_w, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPadding(UI_InsetsMake(14.0f, 14.0f, 14.0f, 14.0f));
-    UI_SetNextGap(10.0f);
+    UI_SetNextPad(0.0f);
+    UI_SetNextGap(0.0f);
     UI_SetNextLayoutKind(UI_Layout_Column);
-    UI_SetNextBg(Theme_Panel);
-    UI_SetNextBorderColor(Theme_Line);
-
-    UI_Box *inspector = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
-                                   S("###inspector"));
-    UI_Parent(inspector)
+    UI_Box *center = UI_BoxMake(0, S("###center"));
+    UI_Parent(center)
     {
-        UiShell_PanelHeader(S("Inspector"), Theme_Text, 16.0f);
-
-        if(!doc)
+        if(croquis)
         {
-            UI_TextSize(13.0f)
-            {
-                UI_TextColor(Theme_Muted)
-                {
-                    UI_Text(S("Sin documento activo."));
-                }
-            }
+            UiCanvas_Build(app, action);
         }
         else
         {
-            Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
-            if(!e)
-            {
-                UI_TextSize(13.0f)
-                {
-                    UI_TextColor(Theme_Muted)
-                    {
-                        UI_Text(S("Sin selección."));
-                        UI_Text(S("Elegí un edificio en Estructura o creá uno nuevo."));
-                    }
-                }
-            }
-            else
-            {
-                UiShell_PanelHeader(S("Edificio seleccionado"), Theme_Muted, 12.0f);
-                String8 name = ModelStr512_View(&e->nombre);
-                UI_TextSize(16.0f)
-                {
-                    UI_TextColor(Theme_Text)
-                    {
-                        UI_Text(String8_Format(g_ui.frame_arena, "%.*s###insp_edif_name",
-                                               (int)name.len, (char *)name.data));
-                    }
-                }
-                UI_TextSize(13.0f)
-                {
-                    UI_TextColor(Theme_Muted)
-                    {
-                        UI_Text(String8_Format(g_ui.frame_arena, "Bloques: %u  ·  Plantas: %u",
-                                               e->bloque_count, e->planta_count));
-                        UI_Text(S("La edición completa del inspector llega en el hito 6."));
-                    }
-                }
-            }
+            UiShell_EmptyHost(app, action);
         }
+        UiTray_Build(app, action);
     }
 }
 
@@ -689,9 +497,9 @@ UiShell_Body(App *app, AppUiAction *action)
     UI_Box *body = UI_BoxMake(0, S("###body"));
     UI_Parent(body)
     {
-        UiShell_Sidebar(app, action);
-        UiShell_Center(app, action);
-        UiShell_Inspector(app);
+        UiTree_Sidebar(app, action);
+        UiShell_CenterWork(app, action);
+        UiInspector_Build(app, action);
     }
 }
 
@@ -757,6 +565,8 @@ UiShell_Confirm(App *app, AppUiAction *action)
     UI_Box *dim = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_Clickable, S("###confirm_dim"));
     UI_Parent(dim)
     {
+        UI_SetNextSelfAlign(Axis2_X, UI_Align_Center);
+        UI_SetNextSelfAlign(Axis2_Y, UI_Align_Center);
         UI_SetNextPrefSize(Axis2_X, UI_Px(680.0f, 1.0f));
         UI_SetNextPad(UI_Em(1.3f));
         UI_SetNextGap(UI_Em(0.7f));
@@ -768,15 +578,8 @@ UiShell_Confirm(App *app, AppUiAction *action)
                                    S("###confirm_panel"));
         UI_Parent(panel)
         {
-            UiShell_PanelHeader(App_TextView(app->confirm.title, app->confirm.title_len), Theme_Text, 19.0f);
-            UI_TextSize(14.0f)
-            {
-                UI_TextColor(Theme_Muted)
-                {
-                    UI_Text(String8_Format(g_ui.frame_arena, "%.*s###confirm_message",
-                                           (int)app->confirm.message_len, app->confirm.message));
-                }
-            }
+            Ui_HeaderText(App_TextView(app->confirm.title, app->confirm.title_len), Theme_Text, 19.0f);
+            Ui_HintText(App_TextView(app->confirm.message, app->confirm.message_len));
 
             UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
             UI_SetNextLayoutKind(UI_Layout_Row);
@@ -822,22 +625,28 @@ UI_ShellBuild(App *app, U64 now_ms, AppUiAction *action)
     UI_Box *root = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_Clip, S("###app_root"));
     UI_Parent(root)
     {
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPad(0.0f);
-        UI_SetNextGap(0.0f);
-        UI_SetNextLayoutKind(UI_Layout_Column);
-        UI_Box *shell = UI_BoxMake(0, S("###app_shell"));
-        UI_Parent(shell)
-        {
-            UiShell_Topbar(app, action);
-            UiShell_Tabs(app, action);
-            UiShell_Body(app, action);
-        }
-
         if(app->confirm.active)
         {
             UiShell_Confirm(app, action);
+        }
+        else if((app->modal.kind != Modal_None))
+        {
+            UiModal_Build(app, now_ms, action);
+        }
+        else
+        {
+            UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+            UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
+            UI_SetNextPad(0.0f);
+            UI_SetNextGap(0.0f);
+            UI_SetNextLayoutKind(UI_Layout_Column);
+            UI_Box *shell = UI_BoxMake(0, S("###app_shell"));
+            UI_Parent(shell)
+            {
+                UiShell_Topbar(app, action);
+                UiShell_Tabs(app, action);
+                UiShell_Body(app, action);
+            }
         }
 
         // Toasts are built last so they stay readable above the modal dim layer.

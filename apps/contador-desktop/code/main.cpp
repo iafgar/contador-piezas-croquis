@@ -2181,6 +2181,11 @@ Icon_Init(Arena *arena, ErrorStatus *err)
 #include "app\\autosave.h"
 #include "app\\ui_theme.h"
 #include "app\\app.h"
+#include "app\\ui_modals.h"
+#include "app\\ui_tree.h"
+#include "app\\ui_canvas.h"
+#include "app\\ui_tray.h"
+#include "app\\ui_inspector.h"
 #include "app\\ui_shell.h"
 
 //
