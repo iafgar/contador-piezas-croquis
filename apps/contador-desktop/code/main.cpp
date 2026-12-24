@@ -600,6 +600,58 @@ Platform_DialogPathClone(Arena *arena, const WCHAR *wide, USize len, ErrorStatus
     return result;
 }
 
+// The app itself stays DPI-unaware so its native pixel UI keeps the size DWM
+// gives it. Only the common file dialogs are created under a per-monitor aware
+// thread context, which is what makes them render crisp at 125/150/200%.
+typedef HANDLE (WINAPI *PlatformSetThreadDpiAwarenessContextFn)(HANDLE);
+
+typedef struct PlatformDialogDpiScope
+{
+    PlatformSetThreadDpiAwarenessContextFn set_fn;
+    HANDLE previous_context;
+} PlatformDialogDpiScope;
+
+function PlatformDialogDpiScope
+Platform_DialogDpiAwarenessBegin(void)
+{
+    PlatformDialogDpiScope scope = {};
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if(!user32)
+    {
+        return scope;
+    }
+
+    PlatformSetThreadDpiAwarenessContextFn set_fn =
+        (PlatformSetThreadDpiAwarenessContextFn)GetProcAddress(user32, "SetThreadDpiAwarenessContext");
+    if(!set_fn)
+    {
+        return scope;
+    }
+
+    // DPI_AWARENESS_CONTEXT handles are negative pseudo-values:
+    // -4 = PER_MONITOR_AWARE_V2 (Win10 1703+), -3 = PER_MONITOR_AWARE,
+    // -2 = SYSTEM_AWARE. Try the sharpest one available on this OS.
+    HANDLE previous = set_fn((HANDLE)(LONG_PTR)-4);
+    if(!previous) previous = set_fn((HANDLE)(LONG_PTR)-3);
+    if(!previous) previous = set_fn((HANDLE)(LONG_PTR)-2);
+    if(previous)
+    {
+        scope.set_fn = set_fn;
+        scope.previous_context = previous;
+    }
+    return scope;
+}
+
+function void
+Platform_DialogDpiAwarenessEnd(PlatformDialogDpiScope *scope)
+{
+    if(scope->set_fn && scope->previous_context)
+    {
+        scope->set_fn(scope->previous_context);
+    }
+    *scope = {};
+}
+
 function B8
 Platform_DialogOpenFile(Arena *arena, PlatformFileDialogKind kind, B8 multi, PlatformPathList *out, ErrorStatus *err)
 {
@@ -623,7 +675,11 @@ Platform_DialogOpenFile(Arena *arena, PlatformFileDialogKind kind, B8 multi, Pla
     ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
                 (multi ? OFN_ALLOWMULTISELECT : 0);
 
-    if(!GetOpenFileNameW(&ofn))
+    PlatformDialogDpiScope dpi_scope = Platform_DialogDpiAwarenessBegin();
+    BOOL dialog_ok = GetOpenFileNameW(&ofn);
+    Platform_DialogDpiAwarenessEnd(&dpi_scope);
+
+    if(!dialog_ok)
     {
         DWORD dialog_err = CommDlgExtendedError();
         if(dialog_err != 0)
@@ -722,7 +778,11 @@ Platform_DialogSaveFile(Arena *arena, String8 default_name, PlatformFileDialogKi
     ofn.lpstrDefExt = (kind == PlatformFileDialog_Images) ? L"png" : L"cbor";
     ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
-    if(!GetSaveFileNameW(&ofn))
+    PlatformDialogDpiScope dpi_scope = Platform_DialogDpiAwarenessBegin();
+    BOOL dialog_ok = GetSaveFileNameW(&ofn);
+    Platform_DialogDpiAwarenessEnd(&dpi_scope);
+
+    if(!dialog_ok)
     {
         DWORD dialog_err = CommDlgExtendedError();
         if(dialog_err != 0)
