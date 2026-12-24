@@ -3259,9 +3259,45 @@ App_Build(U64 now_ms, B8 focus_lost)
         app->inline_rename.built_this_frame = false;
     }
 
+    B8 enter_pressed = false;
+    if(app->confirm.active || app->modal.kind != Modal_None)
+    {
+        for(U32 i = 0; i < g_ui.input.event_count; i += 1)
+        {
+            UI_Event *ev = &g_ui.input.events[i];
+            if(ev->kind == UI_EventKind_Key && !ev->repeated && ev->key == VK_RETURN &&
+               !(ev->mods & (UI_Mod_Ctrl | UI_Mod_Alt)))
+            {
+                enter_pressed = true;
+                break;
+            }
+        }
+    }
+
     AppUiAction action = {};
     UI_ShellBuild(app, now_ms, &action);
     App_InlineRenameAfterBuild(app, &action, now_ms, focus_lost);
+
+    if(action.kind == AppAction_None && enter_pressed && !g_ui.accept_eaten)
+    {
+        if(app->confirm.active)
+        {
+            action.kind = AppAction_ConfirmAccept;
+        }
+        else
+        {
+            switch(app->modal.kind)
+            {
+                case Modal_TextPrompt: action.kind = AppAction_PromptAccept; break;
+                case Modal_Crop: action.kind = AppAction_CropAccept; break;
+                case Modal_CueEditor: action.kind = AppAction_CueAccept; break;
+                case Modal_PlantaEditor: action.kind = AppAction_PlantaEditorAccept; break;
+                case Modal_Guide: action.kind = AppAction_GuideClose; break;
+                default: break;
+            }
+        }
+    }
+
     if(action.kind == AppAction_None) return;
     if(!app->confirm.active)
     {

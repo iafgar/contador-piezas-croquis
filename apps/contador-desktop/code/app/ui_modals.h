@@ -266,7 +266,7 @@ UiModal_BuildCrop(App *app, U64 now_ms, AppUiAction *action)
             UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
             UI_SetNextPrefSize(Axis2_Y, UI_Px(420.0f, 1.0f));
             UI_SetNextPad(0.0f);
-            UI_Box *stage = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
+            UI_Box *stage = UI_BoxMake(UI_BoxFlag_Clickable |
                                        UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
                                        UI_BoxFlag_Clip,
                                        S("###crop_stage"));
@@ -405,7 +405,7 @@ UiModal_BuildCue(App *app, U64 now_ms, AppUiAction *action)
             UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
             UI_SetNextPrefSize(Axis2_Y, UI_Px(390.0f, 1.0f));
             UI_SetNextPad(0.0f);
-            UI_Box *stage = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
+            UI_Box *stage = UI_BoxMake(UI_BoxFlag_Clickable |
                                        UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
                                        UI_BoxFlag_Clip,
                                        S("###cue_stage"));
