@@ -1,112 +1,243 @@
 #pragma once
 
-// Left sidebar: Estructura tree + Plantas + quick guide button (hito 6-7).
+// Left sidebar: collapsible Estructura tree + Plantas + quick guide button.
+// Node actions live in the right-click context menu; the only inline buttons
+// left are the muted add buttons at the end of each level.
 
 #include "app.h"
 
-function void
-UiTree_ActionRow(Arena *arena, AppUiAction *action, U32 depth, U64 edificio_id, U64 bloque_id)
+function UI_Signal
+UiTree_NodeRow(String8 label, B8 selected, F32 pad_left, F32 font_size,
+               F32 selected_bg_alpha, F32 selected_border_alpha)
 {
     UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-    UI_SetNextPadding(UI_InsetsMake(8.0f + (F32)depth * 14.0f, 2.0f, 4.0f, 2.0f));
-    UI_SetNextLayoutKind(UI_Layout_Row);
-    UI_SetNextGap(5.0f);
-    UI_SetNextPad(0.0f);
-    UI_Box *row = UI_BoxMake(0, String8_Format(arena, "###tree_actions_%llu_%llu", 
-                                               (unsigned long long)edificio_id,
-                                               (unsigned long long)bloque_id));
-    UI_Parent(row)
+    UI_SetNextPadding(UI_InsetsMake(pad_left, 6.0f, 8.0f, 6.0f));
+    UI_SetNextBg(selected ? Theme_Alpha(Theme_Accent, selected_bg_alpha)
+                          : Theme_Alpha(Theme_Panel, 0.0f));
+    UI_SetNextBorderColor(selected ? Theme_Alpha(Theme_Accent, selected_border_alpha)
+                                   : Theme_Alpha(Theme_Line, 0.0f));
+    UI_SetNextTextColor(selected ? Theme_Text : Theme_Muted);
+    UI_Signal sig = {};
+    UI_TextSize(font_size)
     {
-        if(bloque_id == 0)
-        {
-            UI_SetNextHoverText(S("Nuevo bloque"));
-            if(UI_SigClicked(Ui_SmallButtonPrimary(
-                    String8_Format(arena, "+B##add_bloque_%llu", (unsigned long long)edificio_id), false)))
-            {
-                action->kind = AppAction_AddBloque;
-                action->id = edificio_id;
-            }
-            UI_SetNextHoverText(S("Nueva planta esquemática"));
-            if(UI_SigClicked(Ui_SmallButtonNeutral(
-                    String8_Format(arena, "+P##add_planta_%llu", (unsigned long long)edificio_id), false)))
-            {
-                action->kind = AppAction_AddPlanta;
-                action->id = edificio_id;
-            }
-            UI_SetNextHoverText(S("Renombrar edificio"));
-            if(UI_SigClicked(Ui_SmallButtonGhost(
-                    String8_Format(arena, "Ren##ren_edif_%llu", (unsigned long long)edificio_id), false)))
-            {
-                action->kind = AppAction_RenameEdificio;
-                action->id = edificio_id;
-            }
-            UI_SetNextHoverText(S("Eliminar edificio"));
-            if(UI_SigClicked(Ui_SmallButtonDanger(
-                    String8_Format(arena, "Elim##del_edif_%llu", (unsigned long long)edificio_id), false)))
-            {
-                action->kind = AppAction_RequestDeleteEdificio;
-                action->id = edificio_id;
-            }
-        }
-        else
-        {
-            UI_SetNextHoverText(S("Subir croquis"));
-            if(UI_SigClicked(Ui_SmallButtonPrimary(
-                    String8_Format(arena, "+C##add_croq_%llu_%llu", (unsigned long long)edificio_id,
-                                   (unsigned long long)bloque_id), false)))
-            {
-                action->kind = AppAction_AddCroquis;
-                action->id = edificio_id;
-                action->id2 = bloque_id;
-            }
-            UI_SetNextHoverText(S("Renombrar bloque"));
-            if(UI_SigClicked(Ui_SmallButtonGhost(
-                    String8_Format(arena, "Ren##ren_bloq_%llu_%llu", (unsigned long long)edificio_id,
-                                   (unsigned long long)bloque_id), false)))
-            {
-                action->kind = AppAction_RenameBloque;
-                action->id = edificio_id;
-                action->id2 = bloque_id;
-            }
-            UI_SetNextHoverText(S("Eliminar bloque"));
-            if(UI_SigClicked(Ui_SmallButtonDanger(
-                    String8_Format(arena, "Elim##del_bloq_%llu_%llu", (unsigned long long)edificio_id,
-                                   (unsigned long long)bloque_id), false)))
-            {
-                action->kind = AppAction_RequestDeleteBloque;
-                action->id = edificio_id;
-                action->id2 = bloque_id;
-            }
-        }
+        UI_Box *row = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
+                                 UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
+                                 UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
+                                 UI_BoxFlag_Clip, label);
+        sig = UI_SignalFromBox(row);
+    }
+    return sig;
+}
+
+function UI_Signal
+UiTree_AddButton(String8 label, F32 pad_left)
+{
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
+    UI_SetNextPadding(UI_InsetsMake(pad_left, 5.0f, 8.0f, 5.0f));
+    UI_SetNextBg(Theme_Alpha(Theme_Panel2, 0.45f));
+    UI_SetNextBorderColor(Theme_Alpha(Theme_Line, 0.45f));
+    UI_SetNextTextColor(Theme_Alpha(Theme_Muted, 0.75f));
+    UI_Signal sig = {};
+    UI_TextSize(12.0f)
+    {
+        UI_Box *box = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
+                                 UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
+                                 UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
+                                 UI_BoxFlag_Clip, label);
+        sig = UI_SignalFromBox(box);
+    }
+    return sig;
+}
+
+// Builds a child group with a vertical guide line and returns the inner
+// column (already parented under the container) so the caller can push it and
+// lay out the child rows inside.
+function UI_Box *
+UiTree_MakeChildrenColumn(String8 container_key, String8 line_key, String8 column_key, F32 pad_left)
+{
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
+    UI_SetNextPadding(UI_InsetsMake(pad_left, 0.0f, 0.0f, 0.0f));
+    UI_SetNextLayoutKind(UI_Layout_Row);
+    UI_SetNextGap(6.0f);
+    UI_Box *container = UI_BoxMake(0, container_key);
+    UI_PushParent(container);
+    {
+        UI_SetNextPrefSize(Axis2_X, UI_Px(1.0f, 1.0f));
+        UI_SetNextPrefSize(Axis2_Y, UI_Fill(1.0f, 1.0f));
+        UI_SetNextPad(0.0f);
+        UI_SetNextBg(Theme_Alpha(Theme_Line, 0.85f));
+        UI_BoxMake(UI_BoxFlag_DrawBackground, line_key);
+
+        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+        UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
+        UI_SetNextLayoutKind(UI_Layout_Column);
+        UI_SetNextGap(3.0f);
+        UI_SetNextPad(0.0f);
+        UI_Box *column = UI_BoxMake(0, column_key);
+        UI_PopParent();
+        return column;
     }
 }
 
 function void
-UiTree_CroquisActions(AppUiAction *action, U64 croquis_id)
+UiTree_OpenMenu(App *app, Doc *doc, TreeNodeKind kind, U64 edificio_id, U64 bloque_id,
+                U64 croquis_id, U64 planta_id, Vec2F32 mouse)
 {
-    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-    UI_SetNextPadding(UI_InsetsMake(34.0f, 2.0f, 4.0f, 2.0f));
-    UI_SetNextLayoutKind(UI_Layout_Row);
-    UI_SetNextGap(5.0f);
-    UI_SetNextPad(0.0f);
-    UI_Box *row = UI_BoxMake(0, String8_Format(g_ui.frame_arena, "###tree_croq_actions_%llu",
-                                               (unsigned long long)croquis_id));
-    UI_Parent(row)
+    app->tree_menu.open = true;
+    app->tree_menu.doc_id = doc->id;
+    app->tree_menu.kind = kind;
+    app->tree_menu.edificio_id = edificio_id;
+    app->tree_menu.bloque_id = bloque_id;
+    app->tree_menu.croquis_id = croquis_id;
+    app->tree_menu.planta_id = planta_id;
+    UI_MenuOpen(App_TreeMenuKey(), mouse);
+}
+
+function void
+UiTree_BuildContextMenu(App *app, AppUiAction *action)
+{
+    if(!app || !action || !app->tree_menu.open) return;
+    Doc *doc = App_ActiveDoc(app);
+    TreeContextMenu *menu = &app->tree_menu;
+    if(!doc || menu->doc_id != doc->id)
     {
-        if(UI_SigClicked(Ui_SmallButtonGhost(
-                String8_Format(g_ui.frame_arena, "Ren##ren_croq_%llu", (unsigned long long)croquis_id), false)))
+        app->tree_menu = {};
+        if(UI_KeyMatch(g_ui.open_popup_key, App_TreeMenuKey())) UI_MenuClose();
+        return;
+    }
+
+    B8 valid = false;
+    switch(menu->kind)
+    {
+        case TreeNode_Edificio:
+        {
+            valid = Model_FindEdificio(&doc->model, menu->edificio_id) != null;
+        } break;
+        case TreeNode_Bloque:
+        {
+            Edificio *e = Model_FindEdificio(&doc->model, menu->edificio_id);
+            valid = Edificio_FindBloque(e, menu->bloque_id) != null;
+        } break;
+        case TreeNode_Croquis:
+        {
+            Edificio *e = null;
+            Bloque *b = null;
+            Croquis *c = null;
+            valid = App_FindCroquisRef(doc, menu->croquis_id, &e, &b, &c);
+        } break;
+        case TreeNode_Planta:
+        {
+            Edificio *e = null;
+            Planta *p = null;
+            valid = App_FindPlantaRef(doc, menu->planta_id, &e, &p);
+        } break;
+        default: break;
+    }
+    if(!valid)
+    {
+        app->tree_menu = {};
+        if(UI_KeyMatch(g_ui.open_popup_key, App_TreeMenuKey())) UI_MenuClose();
+        return;
+    }
+
+    if(!UI_MenuBegin(App_TreeMenuKey()))
+    {
+        app->tree_menu = {};
+        return;
+    }
+
+    B8 chosen = false;
+    if(menu->kind == TreeNode_Edificio)
+    {
+        if(UI_MenuItem(S("Nuevo bloque"), true, S("")))
+        {
+            action->kind = AppAction_AddBloque;
+            action->id = menu->edificio_id;
+            chosen = true;
+        }
+        if(UI_MenuItem(S("Nueva planta"), true, S("")))
+        {
+            action->kind = AppAction_AddPlanta;
+            action->id = menu->edificio_id;
+            chosen = true;
+        }
+        UI_MenuSeparator();
+        if(UI_MenuItem(S("Renombrar"), true, S("F2")))
+        {
+            action->kind = AppAction_RenameEdificio;
+            action->id = menu->edificio_id;
+            chosen = true;
+        }
+        if(UI_MenuItem(S("Eliminar"), true, S("")))
+        {
+            action->kind = AppAction_RequestDeleteEdificio;
+            action->id = menu->edificio_id;
+            chosen = true;
+        }
+    }
+    else if(menu->kind == TreeNode_Bloque)
+    {
+        if(UI_MenuItem(S("Añadir croquis"), true, S("")))
+        {
+            action->kind = AppAction_AddCroquis;
+            action->id = menu->edificio_id;
+            action->id2 = menu->bloque_id;
+            chosen = true;
+        }
+        if(UI_MenuItem(S("Renombrar"), true, S("F2")))
+        {
+            action->kind = AppAction_RenameBloque;
+            action->id = menu->edificio_id;
+            action->id2 = menu->bloque_id;
+            chosen = true;
+        }
+        if(UI_MenuItem(S("Eliminar"), true, S("")))
+        {
+            action->kind = AppAction_RequestDeleteBloque;
+            action->id = menu->edificio_id;
+            action->id2 = menu->bloque_id;
+            chosen = true;
+        }
+    }
+    else if(menu->kind == TreeNode_Croquis)
+    {
+        if(UI_MenuItem(S("Renombrar"), true, S("F2")))
         {
             action->kind = AppAction_RenameCroquis;
-            action->id = croquis_id;
+            action->id = menu->croquis_id;
+            chosen = true;
         }
-        if(UI_SigClicked(Ui_SmallButtonDanger(
-                String8_Format(g_ui.frame_arena, "Elim##del_croq_%llu", (unsigned long long)croquis_id), false)))
+        if(UI_MenuItem(S("Eliminar"), true, S("")))
         {
             action->kind = AppAction_RequestDeleteCroquis;
-            action->id = croquis_id;
+            action->id = menu->croquis_id;
+            chosen = true;
         }
+    }
+    else if(menu->kind == TreeNode_Planta)
+    {
+        if(UI_MenuItem(S("Editar planta"), true, S("")))
+        {
+            action->kind = AppAction_OpenPlantaEditor;
+            action->id = menu->planta_id;
+            chosen = true;
+        }
+        if(UI_MenuItem(S("Eliminar planta"), true, S("")))
+        {
+            action->kind = AppAction_RequestDeletePlanta;
+            action->id = menu->planta_id;
+            chosen = true;
+        }
+    }
+
+    UI_MenuEnd();
+    if(chosen)
+    {
+        UI_MenuClose();
+        app->tree_menu = {};
     }
 }
 
@@ -139,29 +270,12 @@ UiTree_Sidebar(App *app, AppUiAction *action)
         UI_Parent(header)
         {
             Ui_HeaderText(S("Estructura"), Theme_Text, 16.0f);
-            UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-            UI_SetNextPrefSize(Axis2_Y, UI_Px(1.0f, 0.0f));
-            UI_SetNextPad(0.0f);
-            UI_BoxMake(0, S("###sidebar_header_fill"));
-            UI_SetNextHoverText(S("Nuevo edificio"));
-            if(UI_SigClicked(Ui_SmallButtonGhost(S("+###side_add_edif"), doc == null)))
-            {
-                action->kind = AppAction_AddEdificio;
-            }
         }
 
         if(!doc)
         {
             Ui_HintText(S("Sin documento abierto."));
             Ui_HintText(S("Creá o abrí un .cbor para empezar."));
-        }
-        else if(doc->model.proyecto.edificio_count == 0)
-        {
-            Ui_HintText(S("Todavía no hay edificios."));
-            if(UI_SigClicked(Theme_ButtonPrimary(S("Crear el primero##side_crear"), false)))
-            {
-                action->kind = AppAction_AddEdificio;
-            }
         }
         else
         {
@@ -176,168 +290,204 @@ UiTree_Sidebar(App *app, AppUiAction *action)
             UI_Parent(list)
             {
                 Proyecto *project = &doc->model.proyecto;
+                if(project->edificio_count == 0)
+                {
+                    Ui_HintText(S("Todavía no hay edificios."));
+                }
+
                 for(U32 i = 0; i < project->edificio_count; i += 1)
                 {
                     Edificio *e = &project->edificios[i];
                     B8 selected = (e->id == doc->ui.sel_edificio);
                     String8 name = ModelStr512_View(&e->nombre);
-                    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-                    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-                    UI_SetNextPadding(UI_InsetsMake(8.0f, 6.0f, 8.0f, 6.0f));
-                    UI_SetNextBg(selected ? Theme_Alpha(Theme_Accent, 0.14f) : Theme_Alpha(Theme_Panel, 0.0f));
-                    UI_SetNextBorderColor(selected ? Theme_Alpha(Theme_Accent, 0.55f) : Theme_Alpha(Theme_Line, 0.0f));
-                    UI_SetNextTextColor(selected ? Theme_Text : Theme_Muted);
-                    UI_TextSize(13.0f)
+                    String8 row_label = String8_Format(g_ui.frame_arena, "%.*s###edif_row_%llu",
+                                                       (int)name.len, (char *)name.data,
+                                                       (unsigned long long)e->id);
+                    UI_Signal row_sig = UiTree_NodeRow(row_label, selected, 10.0f, 13.0f, 0.14f, 0.55f);
+                    B8 already = (doc->ui.tree_sel_kind == TreeNode_Edificio &&
+                                  doc->ui.sel_edificio == e->id);
+                    if(UI_SigClicked(row_sig))
                     {
-                        UI_Box *row = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
-                                                 UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                                 UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
-                                                 UI_BoxFlag_Clip,
-                                                 String8_Format(g_ui.frame_arena, "%.*s###edif_row_%llu",
-                                                                (int)name.len, (char *)name.data,
-                                                                (unsigned long long)e->id));
-                        if(UI_SigClicked(UI_SignalFromBox(row)))
+                        App_TreeSetEdificioExpanded(doc, e->id,
+                                                    !App_TreeEdificioExpanded(doc, e->id));
+                        if(!already)
+                        {
+                            action->kind = AppAction_SelectEdificio;
+                            action->id = e->id;
+                        }
+                    }
+                    if(UI_SigRightClicked(row_sig))
+                    {
+                        UiTree_OpenMenu(app, doc, TreeNode_Edificio, e->id, 0, 0, 0, row_sig.mouse);
+                        if(!already)
                         {
                             action->kind = AppAction_SelectEdificio;
                             action->id = e->id;
                         }
                     }
 
-                    if(!selected) continue;
-
-                    UiTree_ActionRow(g_ui.frame_arena, action, 1, e->id, 0);
-
-                    Ui_SectionLabel(S("Bloques"));
-                    if(e->bloque_count == 0)
+                    if(App_TreeEdificioExpanded(doc, e->id))
                     {
-                        Ui_HintText(S("Sin bloques. Usá +Bloq."));
-                    }
-                    for(U32 bi = 0; bi < e->bloque_count; bi += 1)
-                    {
-                        Bloque *b = &e->bloques[bi];
-                        B8 bloque_sel = (b->id == doc->ui.sel_bloque);
-                        String8 bname = ModelStr512_View(&b->nombre);
-                        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-                        UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-                        UI_SetNextPadding(UI_InsetsMake(18.0f, 5.0f, 6.0f, 5.0f));
-                        UI_SetNextBg(bloque_sel ? Theme_Alpha(Theme_Accent, 0.10f) : Theme_Alpha(Theme_Panel, 0.0f));
-                        UI_SetNextBorderColor(bloque_sel ? Theme_Alpha(Theme_Accent, 0.40f) : Theme_Alpha(Theme_Line, 0.0f));
-                        UI_SetNextTextColor(bloque_sel ? Theme_Text : Theme_Muted);
-                        UI_TextSize(12.0f)
+                        String8 ckey = String8_Format(g_ui.frame_arena,
+                                                      "###tree_edif_children_%llu",
+                                                      (unsigned long long)e->id);
+                        String8 lkey = String8_Format(g_ui.frame_arena,
+                                                      "###tree_edif_line_%llu",
+                                                      (unsigned long long)e->id);
+                        String8 colkey = String8_Format(g_ui.frame_arena,
+                                                        "###tree_edif_col_%llu",
+                                                        (unsigned long long)e->id);
+                        UI_Box *col = UiTree_MakeChildrenColumn(ckey, lkey, colkey, 22.0f);
+                        UI_PushParent(col);
                         {
-                            UI_Box *row = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
-                                                     UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                                     UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
-                                                     UI_BoxFlag_Clip,
-                                                     String8_Format(g_ui.frame_arena, "%.*s  (%u)###bloque_row_%llu",
-                                                                    (int)bname.len, (char *)bname.data,
-                                                                    b->croquis_count,
-                                                                    (unsigned long long)b->id));
-                            if(UI_SigClicked(UI_SignalFromBox(row)))
+                            for(U32 bi = 0; bi < e->bloque_count; bi += 1)
                             {
-                                action->kind = AppAction_SelectBloque;
-                                action->id = b->id;
-                            }
-                        }
-
-                        if(bloque_sel)
-                        {
-                            UiTree_ActionRow(g_ui.frame_arena, action, 2, e->id, b->id);
-                            if(b->croquis_count == 0)
-                            {
-                                Ui_HintText(S("Sin croquis. Usá +Croq para subir uno."));
-                            }
-                            for(U32 ci = 0; ci < b->croquis_count; ci += 1)
-                            {
-                                Croquis *c = &b->croquis[ci];
-                                B8 croq_sel = (c->id == doc->ui.sel_croquis);
-                                String8 cname = ModelStr512_View(&c->nombre);
-                                UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-                                UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-                                UI_SetNextPadding(UI_InsetsMake(30.0f, 5.0f, 6.0f, 5.0f));
-                                UI_SetNextBg(croq_sel ? Theme_Alpha(Theme_Accent, 0.18f) : Theme_Alpha(Theme_Panel, 0.0f));
-                                UI_SetNextBorderColor(croq_sel ? Theme_Alpha(Theme_Accent, 0.60f) : Theme_Alpha(Theme_Line, 0.0f));
-                                UI_SetNextTextColor(croq_sel ? Theme_Text : Theme_Muted);
-                                UI_TextSize(12.0f)
+                                Bloque *b = &e->bloques[bi];
+                                B8 bloque_sel = (b->id == doc->ui.sel_bloque);
+                                String8 bname = ModelStr512_View(&b->nombre);
+                                String8 b_label = String8_Format(g_ui.frame_arena,
+                                                                 "%.*s  (%u)###bloque_row_%llu",
+                                                                 (int)bname.len, (char *)bname.data,
+                                                                 b->croquis_count,
+                                                                 (unsigned long long)b->id);
+                                UI_Signal b_sig = UiTree_NodeRow(b_label, bloque_sel, 2.0f,
+                                                                 12.0f, 0.10f, 0.40f);
+                                B8 b_already = (doc->ui.tree_sel_kind == TreeNode_Bloque &&
+                                                doc->ui.sel_bloque == b->id &&
+                                                doc->ui.sel_edificio == e->id);
+                                if(UI_SigClicked(b_sig))
                                 {
-                                    UI_Box *row = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
-                                                             UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                                             UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
-                                                             UI_BoxFlag_Clip,
-                                                             String8_Format(g_ui.frame_arena, "%.*s  ·  %u###croquis_row_%llu",
-                                                                            (int)cname.len, (char *)cname.data,
-                                                                            c->pieza_count,
-                                                                            (unsigned long long)c->id));
-                                    if(UI_SigClicked(UI_SignalFromBox(row)))
+                                    App_TreeSetBloqueExpanded(doc, b->id,
+                                                              !App_TreeBloqueExpanded(doc, b->id));
+                                    if(!b_already)
                                     {
-                                        action->kind = AppAction_SelectCroquis;
-                                        action->id3 = c->id;
+                                        action->kind = AppAction_SelectBloque;
+                                        action->id = b->id;
                                     }
                                 }
-                                if(croq_sel)
+                                if(UI_SigRightClicked(b_sig))
                                 {
-                                    UiTree_CroquisActions(action, c->id);
+                                    UiTree_OpenMenu(app, doc, TreeNode_Bloque, e->id, b->id,
+                                                    0, 0, b_sig.mouse);
+                                    if(!b_already)
+                                    {
+                                        action->kind = AppAction_SelectBloque;
+                                        action->id = b->id;
+                                    }
+                                }
+
+                                if(App_TreeBloqueExpanded(doc, b->id))
+                                {
+                                    String8 bckey = String8_Format(g_ui.frame_arena,
+                                                                   "###tree_bloque_children_%llu",
+                                                                   (unsigned long long)b->id);
+                                    String8 blkey = String8_Format(g_ui.frame_arena,
+                                                                   "###tree_bloque_line_%llu",
+                                                                   (unsigned long long)b->id);
+                                    String8 bcolkey = String8_Format(g_ui.frame_arena,
+                                                                     "###tree_bloque_col_%llu",
+                                                                     (unsigned long long)b->id);
+                                    UI_Box *bcol = UiTree_MakeChildrenColumn(bckey, blkey, bcolkey, 16.0f);
+                                    UI_PushParent(bcol);
+                                    {
+                                        for(U32 ci = 0; ci < b->croquis_count; ci += 1)
+                                        {
+                                            Croquis *c = &b->croquis[ci];
+                                            B8 croq_sel = (c->id == doc->ui.sel_croquis);
+                                            String8 cname = ModelStr512_View(&c->nombre);
+                                            String8 c_label = String8_Format(g_ui.frame_arena,
+                                                                             "%.*s  ·  %u###croquis_row_%llu",
+                                                                             (int)cname.len, (char *)cname.data,
+                                                                             c->pieza_count,
+                                                                             (unsigned long long)c->id);
+                                            UI_Signal c_sig = UiTree_NodeRow(c_label, croq_sel, 2.0f,
+                                                                             12.0f, 0.18f, 0.60f);
+                                            if(UI_SigClicked(c_sig))
+                                            {
+                                                action->kind = AppAction_SelectCroquis;
+                                                action->id3 = c->id;
+                                            }
+                                            if(UI_SigRightClicked(c_sig))
+                                            {
+                                                UiTree_OpenMenu(app, doc, TreeNode_Croquis,
+                                                                e->id, b->id, c->id, 0, c_sig.mouse);
+                                                B8 c_already = (doc->ui.tree_sel_kind == TreeNode_Croquis &&
+                                                                doc->ui.sel_croquis == c->id);
+                                                if(!c_already)
+                                                {
+                                                    action->kind = AppAction_SelectCroquis;
+                                                    action->id3 = c->id;
+                                                }
+                                            }
+                                        }
+                                        if(b->croquis_count == 0)
+                                        {
+                                            String8 add_label = String8_Format(g_ui.frame_arena,
+                                                                               "+ Croquis###tree_add_croq_%llu",
+                                                                               (unsigned long long)b->id);
+                                            if(UI_SigClicked(UiTree_AddButton(add_label, 2.0f)))
+                                            {
+                                                action->kind = AppAction_AddCroquis;
+                                                action->id = e->id;
+                                                action->id2 = b->id;
+                                            }
+                                        }
+                                    }
+                                    UI_PopParent();
+                                }
+                            }
+
+                            String8 add_bloque = String8_Format(g_ui.frame_arena,
+                                                                "+ Bloque###tree_add_bloque_%llu",
+                                                                (unsigned long long)e->id);
+                            if(UI_SigClicked(UiTree_AddButton(add_bloque, 2.0f)))
+                            {
+                                action->kind = AppAction_AddBloque;
+                                action->id = e->id;
+                            }
+
+                            UI_SetNextPadding(UI_InsetsMake(2.0f, 10.0f, 2.0f, 2.0f));
+                            Ui_SectionLabel(S("Plantas"));
+                            if(e->planta_count == 0)
+                            {
+                                UI_SetNextPadding(UI_InsetsMake(2.0f, 2.0f, 4.0f, 2.0f));
+                                Ui_HintText(S("Sin plantas."));
+                            }
+                            for(U32 pi = 0; pi < e->planta_count; pi += 1)
+                            {
+                                Planta *p = &e->plantas[pi];
+                                String8 pname = ModelStr512_View(&p->nombre);
+                                String8 p_label = String8_Format(g_ui.frame_arena,
+                                                                 "%.*s###planta_row_%llu",
+                                                                 (int)pname.len, (char *)pname.data,
+                                                                 (unsigned long long)p->id);
+                                B8 planta_sel = (doc->ui.tree_sel_kind == TreeNode_Planta &&
+                                                 doc->ui.sel_planta == p->id);
+                                UI_Signal p_sig = UiTree_NodeRow(p_label, planta_sel, 2.0f,
+                                                                 12.0f, 0.18f, 0.60f);
+                                if(UI_SigClicked(p_sig))
+                                {
+                                    doc->ui.sel_planta = p->id;
+                                    doc->ui.tree_sel_kind = TreeNode_Planta;
+                                    action->kind = AppAction_OpenPlantaEditor;
+                                    action->id = p->id;
+                                }
+                                if(UI_SigRightClicked(p_sig))
+                                {
+                                    doc->ui.sel_planta = p->id;
+                                    doc->ui.tree_sel_kind = TreeNode_Planta;
+                                    UiTree_OpenMenu(app, doc, TreeNode_Planta, e->id, 0, 0,
+                                                    p->id, p_sig.mouse);
                                 }
                             }
                         }
+                        UI_PopParent();
                     }
+                }
 
-                    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-                    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-                    UI_SetNextPadding(UI_InsetsMake(18.0f, 2.0f, 2.0f, 2.0f));
-                    UI_SetNextLayoutKind(UI_Layout_Row);
-                    UI_SetNextAlign(Axis2_Y, UI_Align_Center);
-                    UI_SetNextGap(6.0f);
-                    UI_SetNextPad(0.0f);
-                    UI_Box *ph = UI_BoxMake(0, String8_Format(g_ui.frame_arena, "###plantas_header_%llu",
-                                                              (unsigned long long)e->id));
-                    UI_Parent(ph)
-                    {
-                        Ui_SectionLabel(S("Plantas"));
-                        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-                        UI_SetNextPrefSize(Axis2_Y, UI_Px(1.0f, 0.0f));
-                        UI_SetNextPad(0.0f);
-                        UI_BoxMake(0, S("###plantas_header_fill"));
-                        UI_SetNextHoverText(S("Nueva planta esquemática"));
-                        if(UI_SigClicked(Ui_SmallButtonGhost(
-                                String8_Format(g_ui.frame_arena, "+###add_planta_side_%llu",
-                                               (unsigned long long)e->id), false)))
-                        {
-                            action->kind = AppAction_AddPlanta;
-                            action->id = e->id;
-                        }
-                    }
-                    if(e->planta_count == 0)
-                    {
-                        Ui_HintText(S("Sin plantas. Usá + para subir una."));
-                    }
-                    for(U32 pi = 0; pi < e->planta_count; pi += 1)
-                    {
-                        Planta *p = &e->plantas[pi];
-                        String8 pname = ModelStr512_View(&p->nombre);
-                        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-                        UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-                        UI_SetNextPadding(UI_InsetsMake(18.0f, 5.0f, 6.0f, 5.0f));
-                        UI_SetNextBg(Theme_Alpha(Theme_Panel, 0.0f));
-                        UI_SetNextBorderColor(Theme_Alpha(Theme_Line, 0.0f));
-                        UI_SetNextTextColor(Theme_Muted);
-                        UI_SetNextHoverText(S("Editar planta"));
-                        UI_TextSize(12.0f)
-                        {
-                            UI_Box *row = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
-                                                     UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                                     UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
-                                                     UI_BoxFlag_Clip,
-                                                     String8_Format(g_ui.frame_arena, "%.*s###planta_row_%llu",
-                                                                    (int)pname.len, (char *)pname.data,
-                                                                    (unsigned long long)p->id));
-                            if(UI_SigClicked(UI_SignalFromBox(row)))
-                            {
-                                action->kind = AppAction_OpenPlantaEditor;
-                                action->id = p->id;
-                            }
-                        }
-                    }
+                if(UI_SigClicked(UiTree_AddButton(S("+ Edificio###tree_add_edificio"), 10.0f)))
+                {
+                    action->kind = AppAction_AddEdificio;
                 }
                 UI_Scrollbar(list, Axis2_Y);
             }

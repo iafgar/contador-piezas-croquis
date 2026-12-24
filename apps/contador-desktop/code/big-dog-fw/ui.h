@@ -3006,6 +3006,14 @@ UI_End(void)
         ui->suppress_input = true;
     }
 
+    // A context menu also dismisses on a right click outside it. The click
+    // itself stays swallowed by the popup layer this frame (same as Esc).
+    if(ui->input.right_pressed && ui->popup_open && !ui->popup_hovered)
+    {
+        ui->open_popup_key = UI_KeyZero();
+        ui->open_submenu_key = UI_KeyZero();
+    }
+
     if(ui->input.left_released || !ui->input.left_down || ui->input.focus_lost)
     {
         // clear on release, but also when the button is no longer held: a

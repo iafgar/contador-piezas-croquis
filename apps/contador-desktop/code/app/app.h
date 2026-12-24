@@ -35,12 +35,32 @@ typedef struct DraftPolygon
     U32 cap;
 } DraftPolygon;
 
+typedef enum TreeNodeKind
+{
+    TreeNode_None,
+    TreeNode_Edificio,
+    TreeNode_Bloque,
+    TreeNode_Croquis,
+    TreeNode_Planta,
+} TreeNodeKind;
+
+typedef struct IdList
+{
+    U64 *items;
+    U32 count;
+    U32 cap;
+} IdList;
+
 typedef struct DocUi
 {
     U64 sel_edificio;
     U64 sel_bloque;
     U64 sel_croquis;
     U64 sel_pieza;
+    U64 sel_planta;
+    TreeNodeKind tree_sel_kind; // explicit selected tree node for F2
+    IdList expanded_edificios;
+    IdList expanded_bloques;
     View2D view;
     ToolKind tool;
     DraftPolygon drawing;
@@ -268,6 +288,17 @@ typedef struct InspectorEdits
     InspectorField focus_request;
 } InspectorEdits;
 
+typedef struct TreeContextMenu
+{
+    B8 open;
+    U64 doc_id;
+    TreeNodeKind kind;
+    U64 edificio_id;
+    U64 bloque_id;
+    U64 croquis_id;
+    U64 planta_id;
+} TreeContextMenu;
+
 typedef struct App
 {
     Doc *docs;
@@ -283,6 +314,7 @@ typedef struct App
     ToastQueue toasts;
     ConfirmModal confirm;
     ModalState modal;
+    TreeContextMenu tree_menu;
     InspectorEdits inspector;
 
     U64 now_ms;
@@ -613,6 +645,86 @@ App_DraftPush(Doc *doc, Vec2F32 point)
     draft->points[draft->count++] = point;
 }
 
+function B8
+IdList_Contains(const IdList *list, U64 id)
+{
+    if(!list || id == 0) return false;
+    for(U32 i = 0; i < list->count; i += 1)
+    {
+        if(list->items[i] == id) return true;
+    }
+    return false;
+}
+
+function void
+IdList_Add(Arena *arena, IdList *list, U64 id)
+{
+    if(!arena || !list || id == 0 || IdList_Contains(list, id)) return;
+    list->items = (U64 *)Model_ArrayGrow(arena, list->items, list->count, &list->cap,
+                                         list->count + 1, sizeof(U64));
+    list->items[list->count++] = id;
+}
+
+function void
+IdList_Remove(IdList *list, U64 id)
+{
+    if(!list || id == 0) return;
+    for(U32 i = 0; i < list->count; i += 1)
+    {
+        if(list->items[i] == id)
+        {
+            list->items[i] = list->items[list->count - 1];
+            list->count -= 1;
+            return;
+        }
+    }
+}
+
+function B8
+App_TreeEdificioExpanded(const Doc *doc, U64 edificio_id)
+{
+    return doc && IdList_Contains(&doc->ui.expanded_edificios, edificio_id);
+}
+
+function B8
+App_TreeBloqueExpanded(const Doc *doc, U64 bloque_id)
+{
+    return doc && IdList_Contains(&doc->ui.expanded_bloques, bloque_id);
+}
+
+function void
+App_TreeSetEdificioExpanded(Doc *doc, U64 edificio_id, B8 expanded)
+{
+    if(!doc) return;
+    if(expanded) IdList_Add(doc->arena, &doc->ui.expanded_edificios, edificio_id);
+    else IdList_Remove(&doc->ui.expanded_edificios, edificio_id);
+}
+
+function void
+App_TreeSetBloqueExpanded(Doc *doc, U64 bloque_id, B8 expanded)
+{
+    if(!doc) return;
+    if(expanded) IdList_Add(doc->arena, &doc->ui.expanded_bloques, bloque_id);
+    else IdList_Remove(&doc->ui.expanded_bloques, bloque_id);
+}
+
+function UI_Key
+App_TreeMenuKey(void)
+{
+    return UI_KeyFromString(UI_KeyZero(), S("###tree_context_menu"));
+}
+
+function void
+App_TreeMenuDismiss(App *app)
+{
+    if(!app) return;
+    if(app->tree_menu.open && UI_KeyMatch(g_ui.open_popup_key, App_TreeMenuKey()))
+    {
+        UI_MenuClose();
+    }
+    app->tree_menu = {};
+}
+
 function void
 App_ResetView(Doc *doc)
 {
@@ -653,6 +765,29 @@ App_FindCroquisRef(Doc *doc, U64 croquis_id, Edificio **out_e, Bloque **out_b, C
                     if(out_c) *out_c = &b->croquis[ci];
                     return true;
                 }
+            }
+        }
+    }
+    return false;
+}
+
+function B8
+App_FindBloqueRef(Doc *doc, U64 bloque_id, Edificio **out_e, Bloque **out_b)
+{
+    if(out_e) *out_e = null;
+    if(out_b) *out_b = null;
+    if(!doc || bloque_id == 0) return false;
+    Proyecto *project = &doc->model.proyecto;
+    for(U32 ei = 0; ei < project->edificio_count; ei += 1)
+    {
+        Edificio *e = &project->edificios[ei];
+        for(U32 bi = 0; bi < e->bloque_count; bi += 1)
+        {
+            if(e->bloques[bi].id == bloque_id)
+            {
+                if(out_e) *out_e = e;
+                if(out_b) *out_b = &e->bloques[bi];
+                return true;
             }
         }
     }
@@ -742,13 +877,11 @@ App_SelectedCroquis(Doc *doc, Edificio **out_e, Bloque **out_b)
     if(out_b) *out_b = null;
     if(!doc) return null;
     Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
-    if(!e) e = doc->model.proyecto.edificio_count ? &doc->model.proyecto.edificios[0] : null;
     if(!e) return null;
     Bloque *b = Edificio_FindBloque(e, doc->ui.sel_bloque);
-    if(!b && e->bloque_count) b = &e->bloques[0];
     if(!b) return null;
     Croquis *c = Bloque_FindCroquis(b, doc->ui.sel_croquis);
-    if(!c && b->croquis_count) c = &b->croquis[0];
+    if(!c) return null;
     if(out_e) *out_e = e;
     if(out_b) *out_b = b;
     return c;
@@ -765,23 +898,35 @@ App_SelectedPieza(Doc *doc, Edificio **out_e, Bloque **out_b, Croquis **out_c)
     return p;
 }
 
+// Validates the current selection. A document with no active selection stays
+// that way (all collapsed / empty canvas), so this never picks the first node
+// of a non-empty document; within an already selected building it fills in the
+// first block/sketch as before.
 function void
 App_EnsureSelection(Doc *doc)
 {
     if(!doc) return;
-    Proyecto *project = &doc->model.proyecto;
-    if(project->edificio_count == 0)
+    if(doc->ui.sel_edificio == 0)
+    {
+        doc->ui.sel_bloque = 0;
+        doc->ui.sel_croquis = 0;
+        doc->ui.sel_pieza = 0;
+        doc->ui.sel_planta = 0;
+        doc->ui.tree_sel_kind = TreeNode_None;
+        return;
+    }
+
+    Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
+    if(!e)
     {
         doc->ui.sel_edificio = 0;
         doc->ui.sel_bloque = 0;
         doc->ui.sel_croquis = 0;
         doc->ui.sel_pieza = 0;
+        doc->ui.sel_planta = 0;
+        doc->ui.tree_sel_kind = TreeNode_None;
         return;
     }
-
-    Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
-    if(!e) e = &project->edificios[0];
-    doc->ui.sel_edificio = e->id;
 
     Bloque *b = null;
     Croquis *c = null;
@@ -808,6 +953,11 @@ App_EnsureSelection(Doc *doc)
         doc->ui.sel_bloque = 0;
         doc->ui.sel_croquis = 0;
         doc->ui.sel_pieza = 0;
+        if(doc->ui.tree_sel_kind == TreeNode_Bloque ||
+           doc->ui.tree_sel_kind == TreeNode_Croquis)
+        {
+            doc->ui.tree_sel_kind = TreeNode_Edificio;
+        }
         return;
     }
     doc->ui.sel_bloque = b->id;
@@ -821,6 +971,10 @@ App_EnsureSelection(Doc *doc)
     {
         doc->ui.sel_croquis = 0;
         doc->ui.sel_pieza = 0;
+        if(doc->ui.tree_sel_kind == TreeNode_Croquis)
+        {
+            doc->ui.tree_sel_kind = TreeNode_Bloque;
+        }
         return;
     }
     doc->ui.sel_croquis = c->id;
@@ -834,10 +988,14 @@ function void
 App_SelectEdificio(Doc *doc, U64 edificio_id)
 {
     if(!doc) return;
-    doc->ui.sel_edificio = edificio_id;
+    Edificio *e = Model_FindEdificio(&doc->model, edificio_id);
+    if(!e) return;
+    doc->ui.sel_edificio = e->id;
     doc->ui.sel_bloque = 0;
     doc->ui.sel_croquis = 0;
     doc->ui.sel_pieza = 0;
+    doc->ui.sel_planta = 0;
+    doc->ui.tree_sel_kind = TreeNode_Edificio;
     App_EnsureSelection(doc);
     App_ResetView(doc);
 }
@@ -846,13 +1004,15 @@ function void
 App_SelectBloque(Doc *doc, U64 bloque_id)
 {
     if(!doc) return;
-    Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
-    if(!e) e = doc->model.proyecto.edificio_count ? &doc->model.proyecto.edificios[0] : null;
-    if(!e) return;
+    Edificio *e = null;
+    Bloque *b = null;
+    if(!App_FindBloqueRef(doc, bloque_id, &e, &b)) return;
     doc->ui.sel_edificio = e->id;
-    doc->ui.sel_bloque = bloque_id;
+    doc->ui.sel_bloque = b->id;
     doc->ui.sel_croquis = 0;
     doc->ui.sel_pieza = 0;
+    doc->ui.sel_planta = 0;
+    doc->ui.tree_sel_kind = TreeNode_Bloque;
     App_EnsureSelection(doc);
     App_ResetView(doc);
 }
@@ -864,13 +1024,13 @@ App_SelectCroquis(Doc *doc, U64 croquis_id)
     Edificio *e = null;
     Bloque *b = null;
     Croquis *c = null;
-    if(App_FindCroquisRef(doc, croquis_id, &e, &b, &c))
-    {
-        doc->ui.sel_edificio = e->id;
-        doc->ui.sel_bloque = b->id;
-        doc->ui.sel_croquis = c->id;
-    }
+    if(!App_FindCroquisRef(doc, croquis_id, &e, &b, &c)) return;
+    doc->ui.sel_edificio = e->id;
+    doc->ui.sel_bloque = b->id;
+    doc->ui.sel_croquis = c->id;
     doc->ui.sel_pieza = 0;
+    doc->ui.sel_planta = 0;
+    doc->ui.tree_sel_kind = TreeNode_Croquis;
     App_EnsureSelection(doc);
     App_ResetView(doc);
 }
@@ -1564,6 +1724,10 @@ App_CommitCropModal(App *app, U64 now_ms)
         doc->ui.sel_bloque = b->id;
         doc->ui.sel_croquis = croquis_id;
         doc->ui.sel_pieza = 0;
+        doc->ui.sel_planta = 0;
+        doc->ui.tree_sel_kind = TreeNode_Croquis;
+        App_TreeSetEdificioExpanded(doc, e->id, true);
+        App_TreeSetBloqueExpanded(doc, b->id, true);
         App_ResetView(doc);
         Autosave_MarkDirty(&doc->save, now_ms);
         App_ModalClose(app);
@@ -1609,7 +1773,19 @@ App_CommitCropModal(App *app, U64 now_ms)
     String8 name = App_NameFromPath(g_ui.frame_arena, file_name, "Planta esquemática");
     U64 planta_id = Model_AllocId(&doc->model);
     Edificio_AddPlanta(doc->model.arena, e, planta_id, name, asset_id);
-    doc->ui.sel_edificio = e->id;
+    App_TreeSetEdificioExpanded(doc, e->id, true);
+    if(doc->ui.sel_edificio != e->id)
+    {
+        doc->ui.sel_edificio = e->id;
+        doc->ui.sel_bloque = 0;
+        doc->ui.sel_croquis = 0;
+        doc->ui.sel_pieza = 0;
+        doc->ui.tree_sel_kind = TreeNode_Edificio;
+        App_EnsureSelection(doc);
+        App_ResetView(doc);
+    }
+    doc->ui.sel_planta = planta_id;
+    doc->ui.tree_sel_kind = TreeNode_Planta;
     Autosave_MarkDirty(&doc->save, now_ms);
     Arena_Release(&temp);
     App_ModalClose(app);
@@ -1803,6 +1979,9 @@ App_PromptAccept(App *app, U64 now_ms)
         doc->ui.sel_bloque = bloque_id;
         doc->ui.sel_croquis = 0;
         doc->ui.sel_pieza = 0;
+        doc->ui.sel_planta = 0;
+        doc->ui.tree_sel_kind = TreeNode_Edificio;
+        App_TreeSetEdificioExpanded(doc, id, true);
         App_EnsureSelection(doc);
         App_ResetView(doc);
         Autosave_MarkDirty(&doc->save, now_ms);
@@ -1824,6 +2003,9 @@ App_PromptAccept(App *app, U64 now_ms)
         doc->ui.sel_bloque = id;
         doc->ui.sel_croquis = 0;
         doc->ui.sel_pieza = 0;
+        doc->ui.sel_planta = 0;
+        doc->ui.tree_sel_kind = TreeNode_Bloque;
+        App_TreeSetEdificioExpanded(doc, e->id, true);
         App_EnsureSelection(doc);
         App_ResetView(doc);
         Autosave_MarkDirty(&doc->save, now_ms);
@@ -2022,6 +2204,27 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
 
     if(confirm_action == Confirm_DeleteEdificio)
     {
+        Edificio *doomed = Model_FindEdificio(&doc->model, target_id);
+        if(doomed)
+        {
+            IdList_Remove(&doc->ui.expanded_edificios, doomed->id);
+            for(U32 bi = 0; bi < doomed->bloque_count; bi += 1)
+            {
+                IdList_Remove(&doc->ui.expanded_bloques, doomed->bloques[bi].id);
+            }
+            if(doc->ui.tree_sel_kind == TreeNode_Planta)
+            {
+                for(U32 pi = 0; pi < doomed->planta_count; pi += 1)
+                {
+                    if(doomed->plantas[pi].id == doc->ui.sel_planta)
+                    {
+                        doc->ui.sel_planta = 0;
+                        doc->ui.tree_sel_kind = TreeNode_None;
+                        break;
+                    }
+                }
+            }
+        }
         if(Model_RemoveEdificio(&doc->model, target_id))
         {
             App_EnsureSelection(doc);
@@ -2035,6 +2238,7 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
         Edificio *e = Model_FindEdificio(&doc->model, target_id);
         if(Edificio_RemoveBloque(e, target_id2))
         {
+            IdList_Remove(&doc->ui.expanded_bloques, target_id2);
             App_EnsureSelection(doc);
             App_ResetView(doc);
             Autosave_MarkDirty(&doc->save, now_ms);
@@ -2076,6 +2280,11 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
         Edificio *e = Model_FindEdificio(&doc->model, target_id);
         if(Edificio_RemovePlanta(e, target_id2))
         {
+            if(doc->ui.sel_planta == target_id2)
+            {
+                doc->ui.sel_planta = 0;
+                if(doc->ui.tree_sel_kind == TreeNode_Planta) doc->ui.tree_sel_kind = TreeNode_None;
+            }
             Proyecto *project = &doc->model.proyecto;
             for(U32 ei = 0; ei < project->edificio_count; ei += 1)
             {
@@ -2642,6 +2851,44 @@ App_HandleHotkeys(App *app, AppUiAction *action)
 
         switch(ev->key)
         {
+            case VK_F2:
+            {
+                if(!doc) break;
+                if(doc->ui.tree_sel_kind == TreeNode_Edificio)
+                {
+                    Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
+                    if(e)
+                    {
+                        action->kind = AppAction_RenameEdificio;
+                        action->id = e->id;
+                        return;
+                    }
+                }
+                else if(doc->ui.tree_sel_kind == TreeNode_Bloque)
+                {
+                    Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
+                    Bloque *b = Edificio_FindBloque(e, doc->ui.sel_bloque);
+                    if(e && b)
+                    {
+                        action->kind = AppAction_RenameBloque;
+                        action->id = e->id;
+                        action->id2 = b->id;
+                        return;
+                    }
+                }
+                else if(doc->ui.tree_sel_kind == TreeNode_Croquis)
+                {
+                    Edificio *e = null;
+                    Bloque *b = null;
+                    Croquis *c = null;
+                    if(App_FindCroquisRef(doc, doc->ui.sel_croquis, &e, &b, &c))
+                    {
+                        action->kind = AppAction_RenameCroquis;
+                        action->id = c->id;
+                        return;
+                    }
+                }
+            } break;
             case VK_ESCAPE:
             {
                 action->kind = AppAction_CancelInteraction;
@@ -2725,6 +2972,17 @@ App_Build(U64 now_ms, B8 focus_lost)
     app->now_ms = now_ms;
     ToastQueue_Prune(&app->toasts, now_ms);
 
+    if(app->tree_menu.open)
+    {
+        Doc *menu_doc = App_ActiveDoc(app);
+        B32 menu_still_open = UI_KeyMatch(g_ui.open_popup_key, App_TreeMenuKey());
+        if(!menu_still_open || !menu_doc || app->tree_menu.doc_id != menu_doc->id ||
+           app->confirm.active || app->modal.kind != Modal_None)
+        {
+            App_TreeMenuDismiss(app);
+        }
+    }
+
     if(app->confirm.active && g_ui.input.cancel_pressed)
     {
         app->confirm.active = false;
@@ -2738,7 +2996,7 @@ App_Build(U64 now_ms, B8 focus_lost)
 
     B8 blocked = app->confirm.active || (app->modal.kind != Modal_None);
     AppUiAction pre_action = {};
-    if(!blocked)
+    if(!blocked && !g_ui.popup_open)
     {
         App_HandleHotkeys(app, &pre_action);
         if(pre_action.kind != AppAction_None)

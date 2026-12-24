@@ -380,14 +380,6 @@ UiInspector_BuildCroquis(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *cr
         {
             action->kind = AppAction_OpenCueEditor;
         }
-        if(e->planta_count == 0)
-        {
-            if(UI_SigClicked(Ui_SmallButtonNeutral(S("+ Planta##insp_add_planta"), false)))
-            {
-                action->kind = AppAction_AddPlanta;
-                action->id = e->id;
-            }
-        }
     }
 
     //--- Resumen
@@ -496,23 +488,24 @@ UiInspector_Build(App *app, AppUiAction *action)
             else
             {
                 Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
-                if(!e) e = doc->model.proyecto.edificio_count ? &doc->model.proyecto.edificios[0] : null;
                 if(!e)
                 {
                     Ui_SectionLabel(S("Proyecto"));
-                    Ui_HeaderText(S("Sin edificios"), Theme_Text, 19.0f);
-                    Ui_HintText(S("Creá un edificio / cuerpo para empezar."));
-                    if(UI_SigClicked(Theme_ButtonPrimary(S("Nuevo edificio##insp_new_edif"), false)))
+                    if(doc->model.proyecto.edificio_count == 0)
                     {
-                        action->kind = AppAction_AddEdificio;
+                        Ui_HeaderText(S("Sin edificios"), Theme_Text, 19.0f);
+                        Ui_HintText(S("Usá + Edificio al final del árbol para empezar."));
+                    }
+                    else
+                    {
+                        Ui_HeaderText(S("Sin selección"), Theme_Text, 19.0f);
+                        Ui_HintText(S("Seleccioná un edificio, bloque o croquis en el árbol."));
                     }
                 }
                 else
                 {
                     Bloque *b = Edificio_FindBloque(e, doc->ui.sel_bloque);
-                    if(!b && e->bloque_count) b = &e->bloques[0];
                     Croquis *croquis = b ? Bloque_FindCroquis(b, doc->ui.sel_croquis) : null;
-                    if(!croquis && b && b->croquis_count) croquis = &b->croquis[0];
                     Pieza *pieza = croquis ? Croquis_FindPieza(croquis, doc->ui.sel_pieza) : null;
                     if(pieza)
                     {
@@ -535,40 +528,15 @@ UiInspector_Build(App *app, AppUiAction *action)
                         Ui_HintText(String8_Format(g_ui.frame_arena,
                                                    "%u bloques  ·  %u plantas",
                                                    e->bloque_count, e->planta_count));
-                        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-                        UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-                        UI_SetNextLayoutKind(UI_Layout_Row);
-                        UI_SetNextGap(6.0f);
-                        UI_SetNextPad(0.0f);
-                        UI_Box *actions_row = UI_BoxMake(0, S("###insp_building_actions"));
-                        UI_Parent(actions_row)
-                        {
-                            if(UI_SigClicked(Ui_SmallButtonNeutral(S("+ Bloque##insp_add_bloque"), false)))
-                            {
-                                action->kind = AppAction_AddBloque;
-                                action->id = e->id;
-                            }
-                            if(UI_SigClicked(Ui_SmallButtonNeutral(S("+ Planta##insp_add_planta2"), false)))
-                            {
-                                action->kind = AppAction_AddPlanta;
-                                action->id = e->id;
-                            }
-                        }
 
                         Ui_HeaderText(S("Croquis"), Theme_Text, 14.0f);
                         if(!b)
                         {
-                            Ui_HintText(S("Creá un bloque para poder subir croquis."));
+                            Ui_HintText(S("Clic derecho en el edificio para crear un bloque."));
                         }
                         else if(b->croquis_count == 0)
                         {
-                            Ui_HintText(S("Este bloque todavía no tiene croquis."));
-                            if(UI_SigClicked(Theme_ButtonPrimary(S("Subir croquis##insp_add_croq"), false)))
-                            {
-                                action->kind = AppAction_AddCroquis;
-                                action->id = e->id;
-                                action->id2 = b->id;
-                            }
+                            Ui_HintText(S("Este bloque todavía no tiene croquis. Clic derecho en el bloque para añadir uno."));
                         }
                         else
                         {

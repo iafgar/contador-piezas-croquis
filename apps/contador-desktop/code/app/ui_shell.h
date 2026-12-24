@@ -38,20 +38,16 @@ UiShell_Breadcrumb(Arena *arena, Doc *doc)
     if(project->edificio_count == 0) return S("Sin proyecto");
 
     Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
-    if(!e) e = &project->edificios[0];
+    if(!e) return S("Sin selección");
     String8 en = ModelStr512_View(&e->nombre);
 
-    Bloque *b = null;
-    if(doc->ui.sel_bloque != 0) b = Edificio_FindBloque(e, doc->ui.sel_bloque);
-    if(!b && e->bloque_count > 0) b = &e->bloques[0];
+    Bloque *b = Edificio_FindBloque(e, doc->ui.sel_bloque);
     if(!b)
     {
         return String8_Format(arena, "%.*s / - / -", (int)en.len, (char *)en.data);
     }
 
-    Croquis *c = null;
-    if(doc->ui.sel_croquis != 0) c = Bloque_FindCroquis(b, doc->ui.sel_croquis);
-    if(!c && b->croquis_count > 0) c = &b->croquis[0];
+    Croquis *c = Bloque_FindCroquis(b, doc->ui.sel_croquis);
     String8 bn = ModelStr512_View(&b->nombre);
     if(!c)
     {
@@ -388,68 +384,25 @@ UiShell_EmptyHost(App *app, AppUiAction *action)
             }
             else
             {
-                Edificio *e = Model_FindEdificio(&doc->model, doc->ui.sel_edificio);
-                if(!e) e = doc->model.proyecto.edificio_count ? &doc->model.proyecto.edificios[0] : null;
-                if(!e)
+                if(doc->model.proyecto.edificio_count == 0)
                 {
                     Ui_HeaderText(S("Documento vacío"), Theme_Text, 21.0f);
                     UI_TextSize(14.0f)
                     {
                         UI_TextColor(Theme_Muted)
                         {
-                            UI_Text(S("Agregá un edificio para empezar a organizar bloques, croquis y plantas."));
+                            UI_Text(S("Usá + Edificio al final del árbol para empezar a organizar bloques, croquis y plantas."));
                         }
-                    }
-                    if(UI_SigClicked(Theme_ButtonPrimary(S("Nuevo edificio##empty_add"), false)))
-                    {
-                        action->kind = AppAction_AddEdificio;
                     }
                 }
                 else
                 {
-                    Bloque *b = Edificio_FindBloque(e, doc->ui.sel_bloque);
-                    if(!b && e->bloque_count) b = &e->bloques[0];
                     Ui_HeaderText(S("Sin croquis seleccionado"), Theme_Text, 21.0f);
                     UI_TextSize(14.0f)
                     {
                         UI_TextColor(Theme_Muted)
                         {
-                            String8 ename = ModelStr512_View(&e->nombre);
-                            UI_Text(String8_Format(g_ui.frame_arena,
-                                                   "Edificio: %.*s  ·  Bloques: %u  ·  Croquis: %u  ·  Plantas: %u",
-                                                   (int)ename.len, (char *)ename.data,
-                                                   e->bloque_count, b ? b->croquis_count : 0,
-                                                   e->planta_count));
-                            UI_Text(S("Subí un croquis desde el bloque o creá otro edificio."));
-                        }
-                    }
-                    UI_SetNextPrefSize(Axis2_X, UI_ChildrenSum(0.0f));
-                    UI_SetNextLayoutKind(UI_Layout_Row);
-                    UI_SetNextGap(8.0f);
-                    UI_SetNextPad(0.0f);
-                    UI_Box *row = UI_BoxMake(0, S("###no_croquis_actions"));
-                    UI_Parent(row)
-                    {
-                        if(b)
-                        {
-                            if(UI_SigClicked(Theme_ButtonPrimary(S("Subir croquis##empty_croq"), false)))
-                            {
-                                action->kind = AppAction_AddCroquis;
-                                action->id = e->id;
-                                action->id2 = b->id;
-                            }
-                        }
-                        else
-                        {
-                            if(UI_SigClicked(Theme_ButtonPrimary(S("+ Bloque##empty_bloque"), false)))
-                            {
-                                action->kind = AppAction_AddBloque;
-                                action->id = e->id;
-                            }
-                        }
-                        if(UI_SigClicked(Theme_ButtonNeutral(S("Nuevo edificio##empty_add2"), false)))
-                        {
-                            action->kind = AppAction_AddEdificio;
+                            UI_Text(S("Seleccioná un edificio, bloque o croquis en el árbol."));
                         }
                     }
                 }
@@ -652,5 +605,10 @@ UI_ShellBuild(App *app, U64 now_ms, AppUiAction *action)
 
         // Toasts are built last so they stay readable above the modal dim layer.
         UiShell_Toasts(app, now_ms);
+    }
+
+    if(app->tree_menu.open && !app->confirm.active && app->modal.kind == Modal_None)
+    {
+        UiTree_BuildContextMenu(app, action);
     }
 }

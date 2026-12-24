@@ -690,17 +690,17 @@ UiModal_BuildGuide(App *app, U64 now_ms, AppUiAction *action)
     (void)app;
     (void)now_ms;
     const char *lines[] = {
-        "1. Creá un edificio / cuerpo. Se crea con un bloque inicial.",
-        "2. Usá + Bloque para organizar plantas o sectores.",
-        "3. Subí un croquis desde un bloque y recortalo para dejar solo el área de dibujo.",
-        "4. Agregá una planta esquemática al edificio y recortala; se guarda como PNG.",
+        "1. Creá un edificio / cuerpo con + Edificio al final del árbol (o clic derecho). Se crea con un bloque inicial.",
+        "2. Clic derecho en un nodo del árbol para Nuevo bloque, Nueva planta, Renombrar o Eliminar.",
+        "3. Clic derecho en un bloque y elegí Añadir croquis; recortalo para dejar solo el área de dibujo.",
+        "4. Agregá una planta esquemática desde el menú contextual del edificio y recortala; se guarda como PNG.",
         "5. Asigná la planta al croquis en el inspector y pulsá Ubicar para marcar la fachada.",
         "6. Dibujá piezas con la herramienta Pieza (P): clic agrega vértices; doble clic, Enter o clic en el primer vértice cierra.",
         "7. Seleccioná una pieza para editar clave, eje, área, referencia y números. El generador acepta solo dígitos.",
         "8. Guardá ficha para validar; los obligatorios son Núm. de estimación y Núm. de generador.",
         "9. Arrastrá vértices de la pieza seleccionada para ajustar el polígono; Supr elimina la pieza con confirmación.",
         "10. El autoguardado escribe patches cada pocos segundos; Guardar o Ctrl+S compactan el archivo .cbor.",
-        "Atajos: V seleccionar · P pieza · F ajustar · + / - zoom · Ctrl+S guardar · Ctrl+O abrir · Ctrl+W cerrar.",
+        "Atajos: F2 renombrar nodo seleccionado · clic derecho acciones del árbol · V seleccionar · P pieza · F ajustar · + / - zoom · Ctrl+S guardar · Ctrl+O abrir · Ctrl+W cerrar.",
     };
     F32 viewport_w = Rng2F32_Width(g_ui.viewport);
     F32 panel_w = Clamp(520.0f, viewport_w - 140.0f, 720.0f);
