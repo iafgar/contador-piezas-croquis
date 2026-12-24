@@ -51,6 +51,50 @@ UiTree_AddButton(String8 label, F32 pad_left)
     return sig;
 }
 
+// The inline rename editor replaces the node label in place, keeping the
+// node's indentation and selection background. Only one node edits at a time.
+function void
+UiTree_InlineRenameRow(App *app, F32 pad_left, F32 font_size, F32 bg_alpha, F32 border_alpha)
+{
+    InlineRenameState *st = &app->inline_rename;
+    if(!st->active) return;
+    st->built_this_frame = true;
+
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
+    UI_SetNextPadding(UI_InsetsMake(pad_left, 1.0f, 8.0f, 1.0f));
+    UI_SetNextLayoutKind(UI_Layout_Row);
+    UI_SetNextAlign(Axis2_Y, UI_Align_Center);
+    UI_SetNextGap(0.0f);
+    UI_SetNextBg(Theme_Alpha(Theme_Accent, bg_alpha));
+    UI_SetNextBorderColor(Theme_Alpha(Theme_Accent, border_alpha));
+    UI_Box *row = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
+                             S("###tree_inline_row"));
+    UI_Parent(row)
+    {
+        UI_TextColor(Theme_Text)
+        {
+            UI_SetNextBorderColor(Theme_Alpha(Theme_Accent, 0.75f));
+            UI_TextSize(font_size)
+            {
+                UI_Signal sig = UI_TextInput(App_InlineRenameKey(), &st->edit, 0,
+                                             UI_Fill(1.0f, 0.0f), UI_Px(28.0f, 0.0f));
+                if(st->focus_pending && sig.box)
+                {
+                    g_ui.focus_key = sig.box->key;
+                    st->focus_pending = false;
+                }
+                if(sig.box && (UI_SigPressed(sig) ||
+                               (UI_SigMouseOver(sig) &&
+                                (g_ui.input.left_pressed || g_ui.input.right_pressed))))
+                {
+                    st->click_inside = true;
+                }
+            }
+        }
+    }
+}
+
 // Builds a child group with a vertical guide line and returns the inner
 // column (already parented under the container) so the caller can push it and
 // lay out the child rows inside.
@@ -298,31 +342,42 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                 for(U32 i = 0; i < project->edificio_count; i += 1)
                 {
                     Edificio *e = &project->edificios[i];
-                    B8 selected = (e->id == doc->ui.sel_edificio);
-                    String8 name = ModelStr512_View(&e->nombre);
-                    String8 row_label = String8_Format(g_ui.frame_arena, "%.*s###edif_row_%llu",
-                                                       (int)name.len, (char *)name.data,
-                                                       (unsigned long long)e->id);
-                    UI_Signal row_sig = UiTree_NodeRow(row_label, selected, 10.0f, 13.0f, 0.14f, 0.55f);
-                    B8 already = (doc->ui.tree_sel_kind == TreeNode_Edificio &&
-                                  doc->ui.sel_edificio == e->id);
-                    if(UI_SigClicked(row_sig))
+                    B8 editing = (app->inline_rename.active &&
+                                  app->inline_rename.doc_id == doc->id &&
+                                  app->inline_rename.kind == TreeNode_Edificio &&
+                                  app->inline_rename.edificio_id == e->id);
+                    if(editing)
                     {
-                        App_TreeSetEdificioExpanded(doc, e->id,
-                                                    !App_TreeEdificioExpanded(doc, e->id));
-                        if(!already)
-                        {
-                            action->kind = AppAction_SelectEdificio;
-                            action->id = e->id;
-                        }
+                        UiTree_InlineRenameRow(app, 10.0f, 13.0f, 0.14f, 0.55f);
                     }
-                    if(UI_SigRightClicked(row_sig))
+                    else
                     {
-                        UiTree_OpenMenu(app, doc, TreeNode_Edificio, e->id, 0, 0, 0, row_sig.mouse);
-                        if(!already)
+                        B8 selected = (e->id == doc->ui.sel_edificio);
+                        String8 name = ModelStr512_View(&e->nombre);
+                        String8 row_label = String8_Format(g_ui.frame_arena, "%.*s###edif_row_%llu",
+                                                           (int)name.len, (char *)name.data,
+                                                           (unsigned long long)e->id);
+                        UI_Signal row_sig = UiTree_NodeRow(row_label, selected, 10.0f, 13.0f, 0.14f, 0.55f);
+                        B8 already = (doc->ui.tree_sel_kind == TreeNode_Edificio &&
+                                      doc->ui.sel_edificio == e->id);
+                        if(UI_SigClicked(row_sig))
                         {
-                            action->kind = AppAction_SelectEdificio;
-                            action->id = e->id;
+                            App_TreeSetEdificioExpanded(doc, e->id,
+                                                        !App_TreeEdificioExpanded(doc, e->id));
+                            if(!already)
+                            {
+                                action->kind = AppAction_SelectEdificio;
+                                action->id = e->id;
+                            }
+                        }
+                        if(UI_SigRightClicked(row_sig))
+                        {
+                            UiTree_OpenMenu(app, doc, TreeNode_Edificio, e->id, 0, 0, 0, row_sig.mouse);
+                            if(!already)
+                            {
+                                action->kind = AppAction_SelectEdificio;
+                                action->id = e->id;
+                            }
                         }
                     }
 
@@ -343,36 +398,48 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                             for(U32 bi = 0; bi < e->bloque_count; bi += 1)
                             {
                                 Bloque *b = &e->bloques[bi];
-                                B8 bloque_sel = (b->id == doc->ui.sel_bloque);
-                                String8 bname = ModelStr512_View(&b->nombre);
-                                String8 b_label = String8_Format(g_ui.frame_arena,
-                                                                 "%.*s  (%u)###bloque_row_%llu",
-                                                                 (int)bname.len, (char *)bname.data,
-                                                                 b->croquis_count,
-                                                                 (unsigned long long)b->id);
-                                UI_Signal b_sig = UiTree_NodeRow(b_label, bloque_sel, 2.0f,
-                                                                 12.0f, 0.10f, 0.40f);
-                                B8 b_already = (doc->ui.tree_sel_kind == TreeNode_Bloque &&
-                                                doc->ui.sel_bloque == b->id &&
-                                                doc->ui.sel_edificio == e->id);
-                                if(UI_SigClicked(b_sig))
+                                B8 editing = (app->inline_rename.active &&
+                                              app->inline_rename.doc_id == doc->id &&
+                                              app->inline_rename.kind == TreeNode_Bloque &&
+                                              app->inline_rename.edificio_id == e->id &&
+                                              app->inline_rename.bloque_id == b->id);
+                                if(editing)
                                 {
-                                    App_TreeSetBloqueExpanded(doc, b->id,
-                                                              !App_TreeBloqueExpanded(doc, b->id));
-                                    if(!b_already)
-                                    {
-                                        action->kind = AppAction_SelectBloque;
-                                        action->id = b->id;
-                                    }
+                                    UiTree_InlineRenameRow(app, 2.0f, 12.0f, 0.10f, 0.40f);
                                 }
-                                if(UI_SigRightClicked(b_sig))
+                                else
                                 {
-                                    UiTree_OpenMenu(app, doc, TreeNode_Bloque, e->id, b->id,
-                                                    0, 0, b_sig.mouse);
-                                    if(!b_already)
+                                    B8 bloque_sel = (b->id == doc->ui.sel_bloque);
+                                    String8 bname = ModelStr512_View(&b->nombre);
+                                    String8 b_label = String8_Format(g_ui.frame_arena,
+                                                                     "%.*s  (%u)###bloque_row_%llu",
+                                                                     (int)bname.len, (char *)bname.data,
+                                                                     b->croquis_count,
+                                                                     (unsigned long long)b->id);
+                                    UI_Signal b_sig = UiTree_NodeRow(b_label, bloque_sel, 2.0f,
+                                                                     12.0f, 0.10f, 0.40f);
+                                    B8 b_already = (doc->ui.tree_sel_kind == TreeNode_Bloque &&
+                                                    doc->ui.sel_bloque == b->id &&
+                                                    doc->ui.sel_edificio == e->id);
+                                    if(UI_SigClicked(b_sig))
                                     {
-                                        action->kind = AppAction_SelectBloque;
-                                        action->id = b->id;
+                                        App_TreeSetBloqueExpanded(doc, b->id,
+                                                                  !App_TreeBloqueExpanded(doc, b->id));
+                                        if(!b_already)
+                                        {
+                                            action->kind = AppAction_SelectBloque;
+                                            action->id = b->id;
+                                        }
+                                    }
+                                    if(UI_SigRightClicked(b_sig))
+                                    {
+                                        UiTree_OpenMenu(app, doc, TreeNode_Bloque, e->id, b->id,
+                                                        0, 0, b_sig.mouse);
+                                        if(!b_already)
+                                        {
+                                            action->kind = AppAction_SelectBloque;
+                                            action->id = b->id;
+                                        }
                                     }
                                 }
 
@@ -393,30 +460,43 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                         for(U32 ci = 0; ci < b->croquis_count; ci += 1)
                                         {
                                             Croquis *c = &b->croquis[ci];
-                                            B8 croq_sel = (c->id == doc->ui.sel_croquis);
-                                            String8 cname = ModelStr512_View(&c->nombre);
-                                            String8 c_label = String8_Format(g_ui.frame_arena,
-                                                                             "%.*s  ·  %u###croquis_row_%llu",
-                                                                             (int)cname.len, (char *)cname.data,
-                                                                             c->pieza_count,
-                                                                             (unsigned long long)c->id);
-                                            UI_Signal c_sig = UiTree_NodeRow(c_label, croq_sel, 2.0f,
-                                                                             12.0f, 0.18f, 0.60f);
-                                            if(UI_SigClicked(c_sig))
+                                            B8 editing = (app->inline_rename.active &&
+                                                          app->inline_rename.doc_id == doc->id &&
+                                                          app->inline_rename.kind == TreeNode_Croquis &&
+                                                          app->inline_rename.edificio_id == e->id &&
+                                                          app->inline_rename.bloque_id == b->id &&
+                                                          app->inline_rename.croquis_id == c->id);
+                                            if(editing)
                                             {
-                                                action->kind = AppAction_SelectCroquis;
-                                                action->id3 = c->id;
+                                                UiTree_InlineRenameRow(app, 2.0f, 12.0f, 0.18f, 0.60f);
                                             }
-                                            if(UI_SigRightClicked(c_sig))
+                                            else
                                             {
-                                                UiTree_OpenMenu(app, doc, TreeNode_Croquis,
-                                                                e->id, b->id, c->id, 0, c_sig.mouse);
-                                                B8 c_already = (doc->ui.tree_sel_kind == TreeNode_Croquis &&
-                                                                doc->ui.sel_croquis == c->id);
-                                                if(!c_already)
+                                                B8 croq_sel = (c->id == doc->ui.sel_croquis);
+                                                String8 cname = ModelStr512_View(&c->nombre);
+                                                String8 c_label = String8_Format(g_ui.frame_arena,
+                                                                                 "%.*s  ·  %u###croquis_row_%llu",
+                                                                                 (int)cname.len, (char *)cname.data,
+                                                                                 c->pieza_count,
+                                                                                 (unsigned long long)c->id);
+                                                UI_Signal c_sig = UiTree_NodeRow(c_label, croq_sel, 2.0f,
+                                                                                 12.0f, 0.18f, 0.60f);
+                                                if(UI_SigClicked(c_sig))
                                                 {
                                                     action->kind = AppAction_SelectCroquis;
                                                     action->id3 = c->id;
+                                                }
+                                                if(UI_SigRightClicked(c_sig))
+                                                {
+                                                    UiTree_OpenMenu(app, doc, TreeNode_Croquis,
+                                                                    e->id, b->id, c->id, 0, c_sig.mouse);
+                                                    B8 c_already = (doc->ui.tree_sel_kind == TreeNode_Croquis &&
+                                                                    doc->ui.sel_croquis == c->id);
+                                                    if(!c_already)
+                                                    {
+                                                        action->kind = AppAction_SelectCroquis;
+                                                        action->id3 = c->id;
+                                                    }
                                                 }
                                             }
                                         }

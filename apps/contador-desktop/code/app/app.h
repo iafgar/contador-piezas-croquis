@@ -299,6 +299,20 @@ typedef struct TreeContextMenu
     U64 planta_id;
 } TreeContextMenu;
 
+typedef struct InlineRenameState
+{
+    B8 active;
+    U64 doc_id;
+    TreeNodeKind kind;
+    U64 edificio_id;
+    U64 bloque_id;
+    U64 croquis_id;
+    UI_TextEdit edit;
+    B8 focus_pending;
+    B8 click_inside;
+    B8 built_this_frame;
+} InlineRenameState;
+
 typedef struct App
 {
     Doc *docs;
@@ -309,12 +323,14 @@ typedef struct App
     U64 next_doc_id;
     Arena persist_arena; // doc array + stable arena structs
     Arena modal_arena;   // transient modal data (uploaded bytes, prompt edits)
+    Arena inline_arena;  // inline tree rename buffer
     Arena inspector_arena; // inspector text edit buffers
 
     ToastQueue toasts;
     ConfirmModal confirm;
     ModalState modal;
     TreeContextMenu tree_menu;
+    InlineRenameState inline_rename;
     InspectorEdits inspector;
 
     U64 now_ms;
@@ -1565,6 +1581,237 @@ App_OpenTextPrompt(App *app, TextPromptKind kind, U64 doc_id, U64 edificio_id, U
     UI_TextEditInit(&app->modal_arena, &modal->prompt.edit, DOC_TEXT_NAME_CAP - 1, initial);
 }
 
+function UI_Key
+App_InlineRenameKey(void)
+{
+    return UI_KeyFromString(UI_KeyZero(), S("###tree_inline_name"));
+}
+
+function void
+App_InlineRenameEnd(App *app)
+{
+    if(!app || !app->inline_rename.active) return;
+    if(UI_KeyMatch(g_ui.focus_key, App_InlineRenameKey()))
+    {
+        g_ui.focus_key = UI_KeyZero();
+    }
+    app->inline_rename = {};
+}
+
+function void
+App_InlineRenameCancel(App *app)
+{
+    App_InlineRenameEnd(app);
+}
+
+// Returns false when the name is empty: the caller keeps editing in place.
+function B8
+App_InlineRenameCommit(App *app, U64 now_ms)
+{
+    InlineRenameState *st = &app->inline_rename;
+    if(!st->active) return true;
+
+    U32 doc_index = App_FindDocById(app, st->doc_id);
+    if(doc_index == APP_NO_DOC)
+    {
+        App_InlineRenameEnd(app);
+        return true;
+    }
+    Doc *doc = &app->docs[doc_index];
+
+    String8 name = Model_Trim(String8Buffer_View(&st->edit.text));
+    if(name.len == 0)
+    {
+        App_ToastF(app, Toast_Warn, now_ms, "El nombre no puede estar vacío.");
+        return false;
+    }
+
+    B8 changed = false;
+    const char *toast_text = null;
+    if(st->kind == TreeNode_Edificio)
+    {
+        Edificio *e = Model_FindEdificio(&doc->model, st->edificio_id);
+        if(!e)
+        {
+            App_InlineRenameEnd(app);
+            return true;
+        }
+        if(!String8_Equal(ModelStr512_View(&e->nombre), name))
+        {
+            ModelStr512_Set(&e->nombre, name, null);
+            changed = true;
+        }
+        toast_text = "Edificio renombrado.";
+    }
+    else if(st->kind == TreeNode_Bloque)
+    {
+        Edificio *e = Model_FindEdificio(&doc->model, st->edificio_id);
+        Bloque *b = Edificio_FindBloque(e, st->bloque_id);
+        if(!e || !b)
+        {
+            App_InlineRenameEnd(app);
+            return true;
+        }
+        if(!String8_Equal(ModelStr512_View(&b->nombre), name))
+        {
+            ModelStr512_Set(&b->nombre, name, null);
+            changed = true;
+        }
+        toast_text = "Bloque renombrado.";
+    }
+    else if(st->kind == TreeNode_Croquis)
+    {
+        Edificio *e = null;
+        Bloque *b = null;
+        Croquis *c = null;
+        if(!App_FindCroquisRef(doc, st->croquis_id, &e, &b, &c))
+        {
+            App_InlineRenameEnd(app);
+            return true;
+        }
+        if(!String8_Equal(ModelStr512_View(&c->nombre), name))
+        {
+            ModelStr512_Set(&c->nombre, name, null);
+            changed = true;
+        }
+        toast_text = "Croquis renombrado.";
+    }
+
+    if(changed)
+    {
+        Autosave_MarkDirty(&doc->save, now_ms);
+        if(toast_text)
+        {
+            App_ToastF(app, Toast_Success, now_ms, "%s", toast_text);
+        }
+    }
+    App_InlineRenameEnd(app);
+    return true;
+}
+
+function void
+App_BeginInlineRename(App *app, Doc *doc, TreeNodeKind kind, U64 edificio_id, U64 bloque_id,
+                      U64 croquis_id, U64 now_ms)
+{
+    if(!app || !doc) return;
+    if(app->inline_rename.active)
+    {
+        if(!App_InlineRenameCommit(app, now_ms)) return;
+    }
+
+    String8 initial = {};
+    if(kind == TreeNode_Edificio)
+    {
+        Edificio *e = Model_FindEdificio(&doc->model, edificio_id);
+        if(!e) return;
+        initial = ModelStr512_View(&e->nombre);
+    }
+    else if(kind == TreeNode_Bloque)
+    {
+        Edificio *e = Model_FindEdificio(&doc->model, edificio_id);
+        Bloque *b = Edificio_FindBloque(e, bloque_id);
+        if(!e || !b) return;
+        App_TreeSetEdificioExpanded(doc, e->id, true);
+        initial = ModelStr512_View(&b->nombre);
+    }
+    else if(kind == TreeNode_Croquis)
+    {
+        Edificio *e = null;
+        Bloque *b = null;
+        Croquis *c = null;
+        if(!App_FindCroquisRef(doc, croquis_id, &e, &b, &c)) return;
+        App_TreeSetEdificioExpanded(doc, e->id, true);
+        App_TreeSetBloqueExpanded(doc, b->id, true);
+        initial = ModelStr512_View(&c->nombre);
+    }
+    else
+    {
+        return;
+    }
+
+    if(app->inline_arena.base)
+    {
+        Arena_SetPos(&app->inline_arena, 0);
+    }
+
+    InlineRenameState *st = &app->inline_rename;
+    Platform_MemZero(st, sizeof(*st));
+    st->active = true;
+    st->doc_id = doc->id;
+    st->kind = kind;
+    st->edificio_id = edificio_id;
+    st->bloque_id = bloque_id;
+    st->croquis_id = croquis_id;
+    st->focus_pending = true;
+    UI_TextEditInit(&app->inline_arena, &st->edit, DOC_TEXT_NAME_CAP - 1, initial);
+    st->edit.mark = 0;
+    st->edit.cursor = st->edit.text.len;
+    UI_TextUpdatePreferredColumn(&st->edit);
+    st->edit.blink_t = 0.0f;
+}
+
+function void
+App_InlineRenameAfterBuild(App *app, AppUiAction *action, U64 now_ms, B8 focus_lost)
+{
+    InlineRenameState *st = &app->inline_rename;
+    if(!st->active) return;
+    if(!st->built_this_frame)
+    {
+        App_InlineRenameEnd(app);
+        return;
+    }
+
+    B8 enter_event = false;
+    B8 esc_event = false;
+    if(st->edit.was_focused)
+    {
+        for(U32 i = 0; i < g_ui.input.event_count; i += 1)
+        {
+            UI_Event *ev = &g_ui.input.events[i];
+            if(ev->kind != UI_EventKind_Key || ev->repeated) continue;
+            if(ev->key == VK_ESCAPE)
+            {
+                esc_event = true;
+            }
+            else if(ev->key == VK_RETURN && !(ev->mods & (UI_Mod_Ctrl | UI_Mod_Alt)))
+            {
+                enter_event = true;
+            }
+        }
+    }
+
+    if(esc_event)
+    {
+        App_InlineRenameEnd(app);
+        return;
+    }
+    if(enter_event)
+    {
+        if(!App_InlineRenameCommit(app, now_ms))
+        {
+            g_ui.focus_key = App_InlineRenameKey();
+            st->focus_pending = true;
+            *action = {};
+        }
+        return;
+    }
+
+    B8 focused_now = (B8)UI_KeyMatch(g_ui.focus_key, App_InlineRenameKey());
+    B8 clicked_outside = (g_ui.input.left_pressed || g_ui.input.right_pressed) &&
+                         !st->click_inside;
+    if(clicked_outside || !focused_now || focus_lost)
+    {
+        if(App_InlineRenameCommit(app, now_ms))
+        {
+            return;
+        }
+        g_ui.focus_key = App_InlineRenameKey();
+        st->focus_pending = true;
+        *action = {};
+        if(app->tree_menu.open) App_TreeMenuDismiss(app);
+    }
+}
+
 function void
 App_PromptAddEdificio(App *app, U64 now_ms)
 {
@@ -2481,9 +2728,7 @@ App_ApplyAction(App *app, AppUiAction *action, U64 now_ms)
             Edificio *e = Model_FindEdificio(&doc->model, action->id);
             if(e)
             {
-                App_OpenTextPrompt(app, Prompt_RenameEdificio, doc->id, e->id, 0, 0,
-                                   S("Renombrar edificio"), S("Nombre"),
-                                   ModelStr512_View(&e->nombre), S("Guardar"), now_ms);
+                App_BeginInlineRename(app, doc, TreeNode_Edificio, e->id, 0, 0, now_ms);
             }
         } break;
 
@@ -2494,9 +2739,7 @@ App_ApplyAction(App *app, AppUiAction *action, U64 now_ms)
             Bloque *b = Edificio_FindBloque(e, action->id2);
             if(e && b)
             {
-                App_OpenTextPrompt(app, Prompt_RenameBloque, doc->id, e->id, b->id, 0,
-                                   S("Renombrar bloque"), S("Nombre"),
-                                   ModelStr512_View(&b->nombre), S("Guardar"), now_ms);
+                App_BeginInlineRename(app, doc, TreeNode_Bloque, e->id, b->id, 0, now_ms);
             }
         } break;
 
@@ -2508,10 +2751,8 @@ App_ApplyAction(App *app, AppUiAction *action, U64 now_ms)
             Croquis *c = null;
             if(App_FindCroquisRef(doc, action->id, &e, &b, &c))
             {
-                App_OpenTextPrompt(app, Prompt_RenameCroquis, doc->id, e ? e->id : 0,
-                                   b ? b->id : 0, c->id, S("Renombrar croquis"),
-                                   S("Nombre de la vista / fachada"), ModelStr512_View(&c->nombre),
-                                   S("Guardar"), now_ms);
+                App_BeginInlineRename(app, doc, TreeNode_Croquis, e ? e->id : 0,
+                                      b ? b->id : 0, c->id, now_ms);
             }
         } break;
 
@@ -2960,6 +3201,7 @@ App_Init(void)
     g_capp = {};
     g_capp.persist_arena = Arena_Alloc(Mebibyte(8), 8);
     g_capp.modal_arena = Arena_Alloc(0, 0);
+    g_capp.inline_arena = Arena_Alloc(0, 0);
     g_capp.inspector_arena = Arena_Alloc(0, 0);
     g_capp.active_doc = APP_NO_DOC;
     g_capp.next_doc_id = 1;
@@ -2983,6 +3225,12 @@ App_Build(U64 now_ms, B8 focus_lost)
         }
     }
 
+    if(app->inline_rename.active &&
+       (app->confirm.active || app->modal.kind != Modal_None))
+    {
+        App_InlineRenameCancel(app);
+    }
+
     if(app->confirm.active && g_ui.input.cancel_pressed)
     {
         app->confirm.active = false;
@@ -2996,7 +3244,7 @@ App_Build(U64 now_ms, B8 focus_lost)
 
     B8 blocked = app->confirm.active || (app->modal.kind != Modal_None);
     AppUiAction pre_action = {};
-    if(!blocked && !g_ui.popup_open)
+    if(!blocked && !g_ui.popup_open && !app->inline_rename.active)
     {
         App_HandleHotkeys(app, &pre_action);
         if(pre_action.kind != AppAction_None)
@@ -3005,8 +3253,15 @@ App_Build(U64 now_ms, B8 focus_lost)
         }
     }
 
+    if(app->inline_rename.active)
+    {
+        app->inline_rename.click_inside = false;
+        app->inline_rename.built_this_frame = false;
+    }
+
     AppUiAction action = {};
     UI_ShellBuild(app, now_ms, &action);
+    App_InlineRenameAfterBuild(app, &action, now_ms, focus_lost);
     if(action.kind == AppAction_None) return;
     if(!app->confirm.active)
     {
@@ -3036,6 +3291,7 @@ App_Shutdown(void)
     App_RemoveAllDocsForce(app);
     if(app->persist_arena.base) Arena_Release(&app->persist_arena);
     if(app->modal_arena.base) Arena_Release(&app->modal_arena);
+    if(app->inline_arena.base) Arena_Release(&app->inline_arena);
     if(app->inspector_arena.base) Arena_Release(&app->inspector_arena);
     g_capp = {};
 }
