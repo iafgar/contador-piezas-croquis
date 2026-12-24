@@ -833,9 +833,11 @@ global_var F32 g_ui_tooltip_delay = 0.5f;
 // stateful formula (target overwritten each frame, current value as state), so
 // changing the target mid-animation continues smoothly without a reset path.
 // See "The Function Is a Lie" (Ryan Fleury).
-global_var F32 g_ui_hot_rate = 36.0f;
-global_var F32 g_ui_active_rate = 50.0f;
-global_var F32 g_ui_scroll_rate = 26.0f;
+// Diagnostic: effectively zero-duration transitions (powf underflows to 0 on
+// the first step) to isolate smoothness vs. program delay.
+global_var F32 g_ui_hot_rate = 1.0e9f;
+global_var F32 g_ui_active_rate = 1.0e9f;
+global_var F32 g_ui_scroll_rate = 1.0e9f;
 
 function F32
 UI_Approach(F32 value, F32 target, F32 rate, F32 dt)
@@ -2857,7 +2859,8 @@ UI_MakeRoot(UI_Key key, Rng2F32 viewport)
 }
 
 function void
-UI_Begin(Font_Atlas *font_atlas, U32 default_font_size, Rng2F32 viewport, UI_Input input, F32 dt)
+UI_Begin(Font_Atlas *font_atlas, U32 default_font_size, Rng2F32 viewport, UI_Input input,
+         F32 dt_real, F32 dt_anim)
 {
     UI_State *ui = &g_ui;
 
@@ -2877,8 +2880,10 @@ UI_Begin(Font_Atlas *font_atlas, U32 default_font_size, Rng2F32 viewport, UI_Inp
     ui->font_atlas = font_atlas;
     ui->viewport = viewport;
     ui->input = input;
-    ui->dt_real = (dt > 0.0f) ? dt : 0.0f;
-    ui->dt = Clamp(0.0f, ui->dt_real, 0.1f);
+    // dt_real drives wall-clock timers (caret, tooltip, double click); dt_anim
+    // drives exponential transitions and excludes idle gaps between frames.
+    ui->dt_real = (dt_real > 0.0f) ? dt_real : 0.0f;
+    ui->dt = Clamp(0.0f, dt_anim, 0.1f);
     ui->time += ui->dt_real;
     ui->anim_active = false;
     ui->caret_next_toggle_s = -1.0f;

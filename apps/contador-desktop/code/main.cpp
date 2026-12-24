@@ -211,6 +211,7 @@ struct PlatformApp
     S64 previous_frame;
 
     B8 device_lost;
+    B8 input_changed; // user input arrived since the last frame
 };
 
 static PlatformApp g_app = {};
@@ -2566,6 +2567,58 @@ Input_PushEvent(UI_Event event)
     {
         g_app.input_events[g_app.input_event_count++] = event;
     }
+    g_app.input_changed = true;
+}
+
+function B8
+Platform_PumpMessages(MSG *msg)
+{
+    while(PeekMessageW(msg, NULL, 0, 0, PM_REMOVE))
+    {
+        if(msg->message == WM_QUIT)
+        {
+            g_app.running = false;
+            return false;
+        }
+        TranslateMessage(msg);
+        DispatchMessageW(msg);
+    }
+    return g_app.running;
+}
+
+// Waits for the swap chain to accept a new frame while still pumping messages,
+// so input never sits behind the presentation throttle. Call before rendering
+// and present with sync_interval=0; this avoids Present(0) blocking the UI
+// thread with queued mouse/keyboard messages.
+function B8
+Platform_WaitForFrameSlot(MSG *msg)
+{
+    if(!g_app.frame_latency_waitable)
+    {
+        return g_app.running;
+    }
+
+    HANDLE waits[1] = {g_app.frame_latency_waitable};
+    for(;;)
+    {
+        DWORD wait_result = MsgWaitForMultipleObjectsEx(1, waits, 100, QS_ALLINPUT,
+                                                        MWMO_INPUTAVAILABLE);
+        if(wait_result == WAIT_OBJECT_0)
+        {
+            return g_app.running;
+        }
+        if(wait_result == WAIT_OBJECT_0 + 1)
+        {
+            if(!Platform_PumpMessages(msg))
+            {
+                return false;
+            }
+            continue;
+        }
+        // Timeout, failure or device loss: proceed; the present path reports
+        // the actual error.
+        return g_app.running;
+    }
 }
 
 function UI_Mods
@@ -2726,11 +2779,13 @@ Input_SetKeyState(UINT key, bool is_down)
     if (is_down && !was_down)
     {
         g_app.input.pressed[key] = true;
+        g_app.input_changed = true;
     }
 
     if (!is_down && was_down)
     {
         g_app.input.released[key] = true;
+        g_app.input_changed = true;
     }
 
     g_app.input.down[key] = is_down;
@@ -2748,17 +2803,19 @@ Input_SetMouseState(int button, bool is_down)
     if (is_down && !was_down)
     {
         g_app.input.mouse_pressed[button] = true;
+        g_app.input_changed = true;
     }
 
     if (!is_down && was_down)
     {
         g_app.input.mouse_released[button] = true;
+        g_app.input_changed = true;
     }
 
     g_app.input.mouse_down[button] = is_down;
 }
 
-function void App_RenderFrame(B8 sync_present);
+function void App_RenderFrame(B8 continuous_frame, B8 sync_present);
 
 function LRESULT CALLBACK
 WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -2860,6 +2917,7 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     case WM_KILLFOCUS:
     {
         g_app.input.focus_lost = true;
+        g_app.input_changed = true;
 
         // drop held keys so we don't leave anything "stuck down"
         Platform_MemSet(g_app.input.down, 0, sizeof(g_app.input.down));
@@ -2867,8 +2925,14 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     } break;
     case WM_MOUSEMOVE:
     {
-        g_app.input.mouse_x = GET_X_LPARAM(lparam);
-        g_app.input.mouse_y = GET_Y_LPARAM(lparam);
+        int mx = GET_X_LPARAM(lparam);
+        int my = GET_Y_LPARAM(lparam);
+        if(mx != g_app.input.mouse_x || my != g_app.input.mouse_y)
+        {
+            g_app.input.mouse_x = mx;
+            g_app.input.mouse_y = my;
+            g_app.input_changed = true;
+        }
     } break;
     case WM_LBUTTONDOWN:
     {
@@ -2904,7 +2968,24 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     {
         // Precision touchpads send deltas smaller than WHEEL_DELTA: keep the
         // fractional notch instead of truncating the division to zero.
-        g_app.input.wheel += (F32)GET_WHEEL_DELTA_WPARAM(wparam) / (F32)WHEEL_DELTA;
+        F32 delta = (F32)GET_WHEEL_DELTA_WPARAM(wparam) / (F32)WHEEL_DELTA;
+        if(delta != 0.0f)
+        {
+            // A fast swipe followed by a reversal can leave a batch of old
+            // deltas queued before the first delta in the new direction. When
+            // the sign flips, drop that pending backlog so the scroll reverses
+            // immediately instead of draining the old direction first.
+            F32 *wheel = &g_app.input.wheel;
+            if(*wheel != 0.0f && ((delta > 0.0f) != (*wheel > 0.0f)))
+            {
+                *wheel = delta;
+            }
+            else
+            {
+                *wheel += delta;
+            }
+            g_app.input_changed = true;
+        }
     } break;
     case WM_SIZE:
     {
@@ -2931,7 +3012,7 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                     // anything raised by the frame itself (e.g. an action) sets
                     // it again and gets its own follow-up frame.
                     g_capp.needs_frame = false;
-                    App_RenderFrame(false);
+                    App_RenderFrame(false, false);
                     Input_ResetTransitions();
                     return 0;
                 }
@@ -3066,7 +3147,7 @@ Platform_Shutdown(void)
 }
 
 function void
-App_RenderFrame(B8 sync_present)
+App_RenderFrame(B8 continuous_frame, B8 sync_present)
 {
     if(g_app.in_frame)
     {
@@ -3143,13 +3224,27 @@ App_RenderFrame(B8 sync_present)
 
     F32 delta_seconds = (F32)delta;
 
+    // Animation step: a frame that resumes after idle would otherwise feed the
+    // whole idle gap into the exponential approach and jump near the target in
+    // one step. Event frames starting a transition use at most a nominal 60 Hz
+    // step. Frames that belong to an animation already in flight use the real
+    // delta, so a slower frame stretches nothing and the curve keeps its wall
+    // clock duration (UI_Begin caps it to 0.1 s).
+    const F32 anim_dt_nominal = 1.0f / 60.0f;
+    F32 dt_anim = delta_seconds;
+    if(dt_anim < 0.0f) dt_anim = 0.0f;
+    if(!continuous_frame && dt_anim > anim_dt_nominal)
+    {
+        dt_anim = anim_dt_nominal;
+    }
+
     Tele_PushScope("UI.Begin");
-    // UI_Begin clamps the dt used to integrate animations but keeps the real
-    // delta for wall-clock timers (double click, caret blink, tooltips).
+    // Wall-clock timers (double click, caret blink, tooltips) use the real
+    // delta; animations use the idle-gap-free step.
     UI_Begin(&g_font.data, UI_FONT_SIZE_DEFAULT,
              Rng2F32_FromXYWH(0.0f, 0.0f, (F32)g_app.render_width, (F32)g_app.render_height),
              ui_input,
-             delta_seconds);
+             delta_seconds, dt_anim);
     Tele_PopScope();
 
     Tele_PushScope("App.UI");
@@ -3329,17 +3424,7 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
         // only right before pumping, never while idling or after the event that
         // woke the loop would already have been recorded.
         Input_ResetTransitions();
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-        {
-            if (msg.message == WM_QUIT)
-            {
-                g_app.running = false;
-                break;
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        if (!g_app.running)
+        if(!Platform_PumpMessages(&msg))
         {
             break;
         }
@@ -3356,26 +3441,40 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
             continue;
         }
 
+        // Wait for the swap chain slot while pumping input so Present below is
+        // non-blocking and always gets the freshest mouse/keyboard state.
+        if(!Platform_WaitForFrameSlot(&msg))
+        {
+            break;
+        }
+        if(!Platform_PumpMessages(&msg))
+        {
+            break;
+        }
+
+        if (IsIconic(hwnd))
+        {
+            g_capp.needs_frame = false;
+            continue;
+        }
+
         g_capp.needs_frame = false;
 
         // Apply a resize requested by WM_SIZE before touching any render target.
         D3D11_ApplyPendingResize();
 
+        B8 input_driven = g_app.input_changed;
+        g_app.input_changed = false;
+
         B8 capturing = (g_tele.capture_pending || g_tele.capture_active) ? true : false;
         B8 continuous = (B8)(UI_IsAnimating() || capturing);
+        // The waitable is the pacer when available, so Present always runs with
+        // sync_interval=0. Without a waitable, continuous frames fall back to
+        // Present(1) vsync pacing.
+        B8 sync_present = (B8)(continuous && !input_driven && !g_app.frame_latency_waitable);
 
         Tele_FrameBegin();
-
-        // Only continuous animations/telemetry capture wait for the presentation
-        // queue and present with vsync. On-demand frames present immediately.
-        if (continuous && g_app.frame_latency_waitable)
-        {
-            Tele_PushScope("Present.Wait");
-            WaitForSingleObject(g_app.frame_latency_waitable, 100);
-            Tele_PopScope();
-        }
-
-        App_RenderFrame(continuous);
+        App_RenderFrame(continuous, sync_present);
         if (App_TakeQuitRequest())
         {
             DestroyWindow(hwnd);
