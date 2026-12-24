@@ -191,7 +191,7 @@ function void
 UiShell_Tabs(App *app, AppUiAction *action)
 {
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(36.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_Px(46.0f, 1.0f));
     UI_SetNextPadding(UI_InsetsMake(8.0f, 0.0f, 8.0f, 0.0f));
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextAlign(Axis2_Y, UI_Align_Center);
@@ -211,7 +211,8 @@ UiShell_Tabs(App *app, AppUiAction *action)
         UI_SetNextAlign(Axis2_Y, UI_Align_Center);
 
         UI_Box *tabs = UI_BoxMake(UI_BoxFlag_ScrollX | UI_BoxFlag_AllowOverflowX |
-                                  UI_BoxFlag_Clip | UI_BoxFlag_LayoutRow,
+                                  UI_BoxFlag_Clip | UI_BoxFlag_LayoutRow |
+                                  UI_BoxFlag_ScrollbarGutter,
                                   S("###tabs_scroll"));
         UI_Parent(tabs)
         {

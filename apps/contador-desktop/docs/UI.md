@@ -329,7 +329,10 @@ hasta soltar el botón. Un click con press+release en el mismo frame también di
 
 - `UI_BoxFlag_ScrollX/Y` + `AllowOverflow` + `Clip` hacen scrollable un box. El offset se
   guarda en `view_off` y se mueve hacia `view_off_target` con suavizado exponencial
-  (`f = 1 - exp(-18 * dt)`), clampeado a `[0, view_bounds - content_size]`.
+  (`f = 1 - exp(-18 * dt)`), clampeado a `[0, view_bounds - content_size]`. La rueda es
+  inmediata (actualiza `view_off` y `view_off_target` a la vez); el suavizado queda para
+  el salto de página al hacer clic en el track. `UI_Input.wheel` está en notches `F32`
+  (los touchpads mandan fracciones menores a `WHEEL_DELTA`).
 - La rueda va al scrollable **de más arriba** bajo el puntero que realmente pueda
   scrollear en algún eje y que no esté tapado por un `pointer_owner` pintado después y
   ajeno al box. Shift usa el eje X cuando hay ambos; un box solo-X usa la rueda siempre.
@@ -340,6 +343,12 @@ hasta soltar el botón. Un click con press+release en el mismo frame también di
   un box flotante `ScrollbarX/Y`, dibuja el thumb con `UI_ScrollbarThumbDraw` y maneja
   drag/click en track en `UI_ScrollbarHandleInput`. Los estilos globales son
   `g_ui_scrollbar_*` (thickness/min-thumb/margin en em, colores track/thumb/hot/active).
+- Para que la barra no tape el contenido, el scroll box lleva
+  `UI_BoxFlag_ScrollbarGutter`: al construirse (antes de sus hijos) reserva
+  `thickness + margin + gutter_gap` en `padding.r` (eje Y) o `padding.b` (eje X) si el
+  frame anterior desbordaba en ese eje (`g_ui_scrollbar_gutter_gap_em` separa la barra
+  del contenido). La barra queda dentro de ese gutter y los hijos deben usar `UI_Fill`
+  (no `UI_Pct`) para ajustarse al ancho/alto útil.
 - `UI_SetNextViewSize(size)` (o `box->view_size`) sobrescribe `view_bounds` para listas
   virtualizadas: permite calcular la extensión total sin construir todas las filas.
 - `UI_BoxFromKey(key)` devuelve el box cacheado con la geometría/scroll del frame
@@ -475,7 +484,8 @@ UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
 UI_SetNextPrefSize(Axis2_Y, UI_Px(240.0f, 1.0f));
 UI_SetNextViewSize(V2(0.0f, (F32)row_count * row_height));
 UI_Box *list = UI_BoxMake(UI_BoxFlag_ScrollY | UI_BoxFlag_AllowOverflowY |
-                          UI_BoxFlag_Clip, S("###list"));
+                          UI_BoxFlag_Clip | UI_BoxFlag_ScrollbarGutter,
+                          S("###list"));
 UI_Parent(list)
 {
     // construir solo las filas visibles (UI_BoxFromKey(list_key) da el view_off

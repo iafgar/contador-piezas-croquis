@@ -135,7 +135,7 @@ struct InputState
     bool pressed[INPUT_KEYBOARD_KEYS_COUNT];
     bool released[INPUT_KEYBOARD_KEYS_COUNT];
     int mouse_x, mouse_y;
-    int wheel;
+    F32 wheel; // in notches: fractional for precision touchpads
     bool mouse_down[INPUT_MOUSE_KEYS_COUNT];
     bool mouse_pressed[INPUT_MOUSE_KEYS_COUNT];
     bool mouse_released[INPUT_MOUSE_KEYS_COUNT];
@@ -2811,7 +2811,9 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     } break;
     case WM_MOUSEWHEEL:
     {
-        g_app.input.wheel += GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
+        // Precision touchpads send deltas smaller than WHEEL_DELTA: keep the
+        // fractional notch instead of truncating the division to zero.
+        g_app.input.wheel += (F32)GET_WHEEL_DELTA_WPARAM(wparam) / (F32)WHEEL_DELTA;
     } break;
     case WM_SIZE:
     {

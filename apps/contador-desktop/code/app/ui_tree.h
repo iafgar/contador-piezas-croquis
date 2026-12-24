@@ -7,7 +7,7 @@
 function void
 UiTree_ActionRow(Arena *arena, AppUiAction *action, U32 depth, U64 edificio_id, U64 bloque_id)
 {
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextPadding(UI_InsetsMake(8.0f + (F32)depth * 14.0f, 2.0f, 4.0f, 2.0f));
     UI_SetNextLayoutKind(UI_Layout_Row);
@@ -85,7 +85,7 @@ UiTree_ActionRow(Arena *arena, AppUiAction *action, U32 depth, U64 edificio_id, 
 function void
 UiTree_CroquisActions(AppUiAction *action, U64 croquis_id)
 {
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextPadding(UI_InsetsMake(34.0f, 2.0f, 4.0f, 2.0f));
     UI_SetNextLayoutKind(UI_Layout_Row);
@@ -171,7 +171,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
             UI_SetNextGap(5.0f);
             UI_SetNextLayoutKind(UI_Layout_Column);
             UI_Box *list = UI_BoxMake(UI_BoxFlag_ScrollY | UI_BoxFlag_AllowOverflowY |
-                                      UI_BoxFlag_Clip,
+                                      UI_BoxFlag_Clip | UI_BoxFlag_ScrollbarGutter,
                                       S("###sidebar_list"));
             UI_Parent(list)
             {
@@ -181,7 +181,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                     Edificio *e = &project->edificios[i];
                     B8 selected = (e->id == doc->ui.sel_edificio);
                     String8 name = ModelStr512_View(&e->nombre);
-                    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+                    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
                     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
                     UI_SetNextPadding(UI_InsetsMake(8.0f, 6.0f, 8.0f, 6.0f));
                     UI_SetNextBg(selected ? Theme_Alpha(Theme_Accent, 0.14f) : Theme_Alpha(Theme_Panel, 0.0f));
@@ -217,7 +217,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                         Bloque *b = &e->bloques[bi];
                         B8 bloque_sel = (b->id == doc->ui.sel_bloque);
                         String8 bname = ModelStr512_View(&b->nombre);
-                        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+                        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
                         UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
                         UI_SetNextPadding(UI_InsetsMake(18.0f, 5.0f, 6.0f, 5.0f));
                         UI_SetNextBg(bloque_sel ? Theme_Alpha(Theme_Accent, 0.10f) : Theme_Alpha(Theme_Panel, 0.0f));
@@ -252,7 +252,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                 Croquis *c = &b->croquis[ci];
                                 B8 croq_sel = (c->id == doc->ui.sel_croquis);
                                 String8 cname = ModelStr512_View(&c->nombre);
-                                UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+                                UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
                                 UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
                                 UI_SetNextPadding(UI_InsetsMake(30.0f, 5.0f, 6.0f, 5.0f));
                                 UI_SetNextBg(croq_sel ? Theme_Alpha(Theme_Accent, 0.18f) : Theme_Alpha(Theme_Panel, 0.0f));
@@ -282,7 +282,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                         }
                     }
 
-                    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+                    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
                     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
                     UI_SetNextPadding(UI_InsetsMake(18.0f, 2.0f, 2.0f, 2.0f));
                     UI_SetNextLayoutKind(UI_Layout_Row);
@@ -315,7 +315,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                     {
                         Planta *p = &e->plantas[pi];
                         String8 pname = ModelStr512_View(&p->nombre);
-                        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+                        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
                         UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
                         UI_SetNextPadding(UI_InsetsMake(18.0f, 5.0f, 6.0f, 5.0f));
                         UI_SetNextBg(Theme_Alpha(Theme_Panel, 0.0f));

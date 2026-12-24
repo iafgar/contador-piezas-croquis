@@ -39,7 +39,7 @@ UiInspector_TextField(App *app, Doc *doc, const char *label, B8 required, UI_Tex
                       const char *key_suffix, const char *label_suffix, FixStr256 *dst,
                       B8 invalid, InspectorField field, U64 now_ms)
 {
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextLayoutKind(UI_Layout_Column);
     UI_SetNextGap(4.0f);
@@ -86,7 +86,7 @@ UiInspector_PieceThumb(Doc *doc, Croquis *croquis, Pieza *pieza)
 {
     Asset *asset = Model_FindAsset(&doc->model, croquis->asset_id);
     R_Texture *tex = App_TextureLookup(doc, croquis->asset_id);
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Px(132.0f, 1.0f));
     if(tex && asset)
     {
@@ -229,7 +229,7 @@ UiInspector_BuildPiece(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croq
     String8 clave = Model_Trim(ModelStr256_View(&pieza->clave));
     String8 title = clave.len ? clave : S("Sin clave");
 
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextAlign(Axis2_Y, UI_Align_Center);
@@ -258,7 +258,7 @@ UiInspector_BuildPiece(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croq
         }
     }
 
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextAlign(Axis2_Y, UI_Align_Center);
@@ -327,7 +327,7 @@ UiInspector_BuildPiece(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croq
                           v.generador_missing || v.generador_invalid, InspField_Generador, now_ms);
     Ui_HintText(S("Estimación admite texto (por ejemplo 1 rev. 3). Generador: solo números."));
 
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextGap(8.0f);
@@ -368,7 +368,7 @@ UiInspector_BuildCroquis(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *cr
     else location_hint = "La planta está asignada, pero falta marcar la fachada.";
     Ui_HintText(String8_FromCString(location_hint));
 
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextGap(6.0f);
@@ -398,7 +398,7 @@ UiInspector_BuildCroquis(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *cr
     {
         if(Pieza_HasRequired(&croquis->piezas[i])) complete += 1;
     }
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextGap(6.0f);
@@ -442,7 +442,7 @@ UiInspector_BuildCroquis(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *cr
         }
     }
 
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextGap(8.0f);
@@ -485,7 +485,7 @@ UiInspector_Build(App *app, AppUiAction *action)
         UI_SetNextGap(8.0f);
         UI_SetNextLayoutKind(UI_Layout_Column);
         UI_Box *scroll = UI_BoxMake(UI_BoxFlag_ScrollY | UI_BoxFlag_AllowOverflowY |
-                                    UI_BoxFlag_Clip,
+                                    UI_BoxFlag_Clip | UI_BoxFlag_ScrollbarGutter,
                                     S("###inspector_scroll"));
         UI_Parent(scroll)
         {
@@ -535,7 +535,7 @@ UiInspector_Build(App *app, AppUiAction *action)
                         Ui_HintText(String8_Format(g_ui.frame_arena,
                                                    "%u bloques  ·  %u plantas",
                                                    e->bloque_count, e->planta_count));
-                        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+                        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
                         UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
                         UI_SetNextLayoutKind(UI_Layout_Row);
                         UI_SetNextGap(6.0f);

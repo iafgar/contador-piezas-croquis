@@ -352,14 +352,12 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
     }
 
     // Wheel zoom anchored at the pointer.
-    if(sig.box && sig.box->hovered && in->wheel != 0)
+    if(sig.box && sig.box->hovered && in->wheel != 0.0f)
     {
-        S32 wheel = in->wheel;
-        if(wheel > 12) wheel = 12;
-        if(wheel < -12) wheel = -12;
-        F32 factor = 1.0f;
-        for(S32 i = 0; i < wheel; i += 1) factor *= 1.15f;
-        for(S32 i = 0; i < -wheel; i += 1) factor /= 1.15f;
+        F32 wheel = in->wheel;
+        if(wheel > 12.0f) wheel = 12.0f;
+        if(wheel < -12.0f) wheel = -12.0f;
+        F32 factor = powf(1.15f, wheel);
         F32 old_scale = view->scale > 0.0001f ? view->scale : 1.0f;
         F32 next = Clamp(0.05f, old_scale * factor, 8.0f);
         F32 mx = in->mouse.x - rect.p0.x;

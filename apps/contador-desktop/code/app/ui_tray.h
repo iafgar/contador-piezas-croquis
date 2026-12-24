@@ -84,7 +84,8 @@ UiTray_Build(App *app, AppUiAction *action)
             UI_SetNextLayoutKind(UI_Layout_Row);
             UI_SetNextAlign(Axis2_Y, UI_Align_Center);
             UI_Box *list = UI_BoxMake(UI_BoxFlag_ScrollX | UI_BoxFlag_AllowOverflowX |
-                                      UI_BoxFlag_Clip | UI_BoxFlag_LayoutRow,
+                                      UI_BoxFlag_Clip | UI_BoxFlag_LayoutRow |
+                                      UI_BoxFlag_ScrollbarGutter,
                                       S("###tray_scroll"));
             UI_Parent(list)
             {
@@ -106,7 +107,7 @@ UiTray_Build(App *app, AppUiAction *action)
                 String8 gen = UiTray_OrDash(ModelStr256_View(&pieza->num_generador));
 
                 UI_SetNextPrefSize(Axis2_X, UI_Px(286.0f, 0.0f));
-                UI_SetNextPrefSize(Axis2_Y, UI_Px(110.0f, 0.0f));
+                UI_SetNextPrefSize(Axis2_Y, UI_Px(104.0f, 0.0f));
                 UI_SetNextPadding(UI_InsetsMake(8.0f, 8.0f, 8.0f, 8.0f));
                 UI_SetNextLayoutKind(UI_Layout_Row);
                 UI_SetNextAlign(Axis2_Y, UI_Align_Center);

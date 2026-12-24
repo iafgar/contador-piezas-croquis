@@ -374,6 +374,10 @@ enum
 #define UI_BoxFlag_CapturePointer     (1ull << 31)
 #define UI_BoxFlag_DrawImage          (1ull << 32)
 #define UI_BoxFlag_TableBody          (1ull << 33)
+// Reserves padding.r / padding.b for the scrollbars of the scroll axes present
+// on the box, so bars never overlap the content. Applied when the box is built
+// (before its children), using the previous frame's overflow to decide.
+#define UI_BoxFlag_ScrollbarGutter    (1ull << 34)
 
 #define UI_BoxFlag_Floating (UI_BoxFlag_FloatingX|UI_BoxFlag_FloatingY)
 #define UI_BoxFlag_Scroll   (UI_BoxFlag_ScrollX|UI_BoxFlag_ScrollY)
@@ -642,7 +646,7 @@ typedef struct UI_Input
     B32 left_pressed;
     B32 left_released;
     B32 right_pressed;
-    S32 wheel;
+    F32 wheel;            // in notches; fractional touchpad deltas preserved
     B32 tab_pressed;
     B32 nav_prev_pressed; // shift+tab, left, up
     B32 nav_next_pressed; // tab, right, down
@@ -808,6 +812,8 @@ global_var Vec4F32 g_ui_accent = {0.28f, 0.58f, 0.95f, 1.0f};
 global_var F32 g_ui_scrollbar_thickness_em = 0.45f;
 global_var F32 g_ui_scrollbar_min_thumb_em = 1.2f;
 global_var F32 g_ui_scrollbar_margin_em    = 0.08f;
+// Extra space between the scrollbar gutter and the scroll box content.
+global_var F32 g_ui_scrollbar_gutter_gap_em = 0.20f;
 global_var Vec4F32 g_ui_scrollbar_track        = {0.02f, 0.025f, 0.035f, 0.55f};
 global_var Vec4F32 g_ui_scrollbar_thumb        = {0.52f, 0.57f, 0.67f, 0.90f};
 global_var Vec4F32 g_ui_scrollbar_thumb_hot    = {0.72f, 0.78f, 0.88f, 0.97f};
@@ -1405,6 +1411,50 @@ UI_SetNextFixedPos(Vec2F32 p)
 // BOX CONSTRUCTION
 //
 
+// Reserve a gutter in the scroll box's own padding for each scroll axis that
+// currently overflows. This runs before the children are built so build-time
+// width queries (wrapped hints/alerts) and the deferred layout of this frame
+// both see the reduced content box.
+function void
+UI_BoxReserveScrollbarGutter(UI_Box *box)
+{
+    if(!(box->flags & UI_BoxFlag_ScrollbarGutter))
+    {
+        return;
+    }
+
+    F32 gutter = UI_Em(g_ui_scrollbar_thickness_em) + UI_Em(g_ui_scrollbar_margin_em) +
+                 UI_Em(g_ui_scrollbar_gutter_gap_em);
+    UI_Insets base_padding = box->padding;
+
+    for(S32 axis = Axis2_X; axis < Axis2_COUNT; axis += 1)
+    {
+        if(!(box->flags & (UI_BoxFlag_ScrollX << axis)))
+        {
+            continue;
+        }
+
+        F32 pad_start = (axis == Axis2_X) ? base_padding.l : base_padding.t;
+        F32 pad_end = (axis == Axis2_X) ? base_padding.r : base_padding.b;
+        F32 view = box->computed_size[axis] - pad_start - pad_end;
+        F32 total = box->view_bounds.v[axis];
+
+        if(view <= 0.0f || total - view <= 0.5f)
+        {
+            continue;
+        }
+
+        if(axis == Axis2_Y)
+        {
+            box->padding.r += gutter;
+        }
+        else
+        {
+            box->padding.b += gutter;
+        }
+    }
+}
+
 function UI_Box *
 UI_BoxMakeFromKey(UI_BoxFlags flags, UI_Key key)
 {
@@ -1455,6 +1505,7 @@ UI_BoxMakeFromKey(UI_BoxFlags flags, UI_Key key)
     box->text_scale = ui->next.has_text_scale ? ui->next.text_scale : style->text_scale;
     box->font_size = ui->next.has_font_size ? ui->next.font_size : style->font_size;
     box->font = UI_FontAtSize(ui->font_atlas, box->font_size);
+    UI_BoxReserveScrollbarGutter(box);
     box->text_valign = ui->next.has_text_valign ? ui->next.text_valign : style->text_valign;
     box->fixed_position = ui->next.fixed_position;
     box->has_attach = (B8)ui->next.has_attach;
@@ -2261,7 +2312,7 @@ UI_ScrollUpdate(void)
     //  becomes pointer_owner and the list is not in pointer_chain. Use geometry
     //  plus paint order instead: skip a scroll box only when a higher-painted
     //  pointer owner covers it (and the owner is not inside that scroll box).
-    if(ui->input.wheel != 0)
+    if(ui->input.wheel != 0.0f)
     {
         UI_Box *owner = ui->pointer_owner;
         S32 owner_index = -1;
@@ -2314,13 +2365,25 @@ UI_ScrollUpdate(void)
 
             // Shift selects the horizontal axis when the box can scroll both
             // ways; a horizontal-only box always uses the wheel.
+            // Wheel input is applied immediately (target and visible offset
+            // together): smoothing it makes quick back-and-forth scrolling
+            // lag behind and keep moving the wrong way while the backlog
+            // drains. Track-click paging below still eases toward its target.
             if(can_x && (ui->input.shift_down || !can_y))
             {
-                box->view_off_target.x -= (F32)ui->input.wheel * 48.0f;
+                F32 max_off = Max(0.0f, box->view_bounds.x - UI_ContentSize(box, Axis2_X));
+                box->view_off_target.x = Clamp(0.0f, box->view_off_target.x -
+                                                        ui->input.wheel * 48.0f,
+                                               max_off);
+                box->view_off.x = box->view_off_target.x;
             }
             else if(can_y)
             {
-                box->view_off_target.y -= (F32)ui->input.wheel * 48.0f;
+                F32 max_off = Max(0.0f, box->view_bounds.y - UI_ContentSize(box, Axis2_Y));
+                box->view_off_target.y = Clamp(0.0f, box->view_off_target.y -
+                                                        ui->input.wheel * 48.0f,
+                                               max_off);
+                box->view_off.y = box->view_off_target.y;
             }
             break;
         }
@@ -2509,7 +2572,9 @@ UI_ScrollbarHandleInput(UI_Box *bar, UI_Signal sig)
 
 // Builds a scrollbar for one axis of a scrollable box. Call it after the
 // scrollable content (as the last child) so painting, hit-testing and the
-// anonymous-key ordering all stay correct.
+// anonymous-key ordering all stay correct. If the box has
+// UI_BoxFlag_ScrollbarGutter, its padding already reserves the bar's strip;
+// the floating bar is anchored at the outer edge, inside that gutter.
 function void
 UI_Scrollbar(UI_Box *scroll_box, Axis2 axis)
 {
@@ -5298,22 +5363,13 @@ UI_Canvas(UI_Key key, UI_CanvasState *state, UI_CanvasOpt opt,
         }
 
         //- wheel zoom around the cursor
-        if(state->inited && viewport->hovered && !state->panning && g_ui.input.wheel != 0)
+        if(state->inited && viewport->hovered && !state->panning && g_ui.input.wheel != 0.0f)
         {
-            S32 wheel = g_ui.input.wheel;
-            if(wheel > 12) wheel = 12;
-            if(wheel < -12) wheel = -12;
+            F32 wheel = g_ui.input.wheel;
+            if(wheel > 12.0f) wheel = 12.0f;
+            if(wheel < -12.0f) wheel = -12.0f;
 
-            F32 factor = 1.0f;
-            if(wheel > 0)
-            {
-                for(S32 i = 0; i < wheel; i += 1) factor *= UI_CANVAS_WHEEL_STEP;
-            }
-            else
-            {
-                for(S32 i = 0; i < -wheel; i += 1) factor /= UI_CANVAS_WHEEL_STEP;
-            }
-
+            F32 factor = powf(UI_CANVAS_WHEEL_STEP, wheel);
             UI_CanvasZoomAt(state, viewport->rect, g_ui.input.mouse, factor);
         }
 
@@ -6143,7 +6199,7 @@ UI_TableBegin(UI_Key key, UI_Table *table, F32 height, U32 *out_first_row, U32 *
                         ? Clamp(0.0f, previous->view_off_target.y, max_off)
                         : off_a;
 
-        F32 jump = Abs((F32)ui->input.wheel * 48.0f) + view_height;
+        F32 jump = Abs(ui->input.wheel * 48.0f) + view_height;
 
         // if the vertical scrollbar is being dragged, estimate how far this
         // frame's mouse delta can move the content.

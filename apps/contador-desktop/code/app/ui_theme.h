@@ -324,7 +324,7 @@ function void
 Ui_AlertBox(String8 text, Vec4F32 color)
 {
     F32 max_w = Ui_CurrentParentContentWidth(280.0f) - 20.0f;
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextPadding(UI_InsetsMake(8.0f, 6.0f, 8.0f, 6.0f));
     UI_SetNextLayoutKind(UI_Layout_Column);
