@@ -448,6 +448,8 @@ struct UI_Box
     F32 hot_t;
     F32 active_t;
     F32 hover_time; // seconds this box has been hovered (tooltips)
+    F32 hover_start_time; // ui->time when the current hover began
+    B32 hover_tracked;
     B32 scroll_drag; // scrollbar thumb is being dragged
     Vec2F32 view_off;
     Vec2F32 view_off_target;
@@ -692,7 +694,11 @@ typedef struct UI_State
 
     Rng2F32 viewport;
     UI_Input input;
-    F32 dt;
+    F32 dt;        // clamped animation step
+    F32 dt_real;   // wall-clock step (time, caret, tooltip delays)
+    B32 anim_active; // hot/active/scroll animation still settling
+    F32 caret_next_toggle_s; // < 0 when no focused text input needs a wake
+    F32 tooltip_pending_s;   // < 0 when no tooltip is waiting for its delay
 
     //- key -> box cache
     UI_CacheEntry **table;
@@ -943,6 +949,8 @@ UI_BoxReset(UI_Box *box, UI_Key key)
     F32 hot_t = box->hot_t;
     F32 active_t = box->active_t;
     F32 hover_time = box->hover_time;
+    F32 hover_start_time = box->hover_start_time;
+    B32 hover_tracked = box->hover_tracked;
     B32 scroll_drag = box->scroll_drag;
     Vec2F32 view_off = box->view_off;
     Vec2F32 view_off_target = box->view_off_target;
@@ -967,6 +975,8 @@ UI_BoxReset(UI_Box *box, UI_Key key)
     box->hot_t = hot_t;
     box->active_t = active_t;
     box->hover_time = hover_time;
+    box->hover_start_time = hover_start_time;
+    box->hover_tracked = hover_tracked;
     box->scroll_drag = scroll_drag;
     box->view_off = view_off;
     box->view_off_target = view_off_target;
@@ -1543,6 +1553,23 @@ UI_BoxMakeFromKey(UI_BoxFlags flags, UI_Key key)
     UI_PushBuildBox(box);
 
     box->hovered = box->pointer_chain && UI_BoxHovered(box);
+
+    // Tooltip timing follows wall-clock time, not accumulated frame dt, so
+    // sparse event-driven frames do not stretch the hover delay.
+    if(box->hovered)
+    {
+        if(!box->hover_tracked)
+        {
+            box->hover_start_time = ui->time;
+            box->hover_tracked = true;
+        }
+        box->hover_time = ui->time - box->hover_start_time;
+    }
+    else
+    {
+        box->hover_time = 0.0f;
+        box->hover_tracked = false;
+    }
 
     //- remember the topmost hovered box (build order == paint order) so hover
     //  text can be resolved after the whole tree has been built.
@@ -2659,8 +2686,6 @@ UI_Animate(void)
 
         if(Abs(box->hot_t - hot_target) < 0.002f) box->hot_t = hot_target;
         if(Abs(box->active_t - active_target) < 0.002f) box->active_t = active_target;
-
-        box->hover_time = box->hovered ? box->hover_time + ui->dt : 0.0f;
     }
 }
 
@@ -2846,8 +2871,12 @@ UI_Begin(Font_Atlas *font_atlas, U32 default_font_size, Rng2F32 viewport, UI_Inp
     ui->font_atlas = font_atlas;
     ui->viewport = viewport;
     ui->input = input;
-    ui->dt = dt;
-    ui->time += dt;
+    ui->dt_real = (dt > 0.0f) ? dt : 0.0f;
+    ui->dt = Clamp(0.0f, ui->dt_real, 0.1f);
+    ui->time += ui->dt_real;
+    ui->anim_active = false;
+    ui->caret_next_toggle_s = -1.0f;
+    ui->tooltip_pending_s = -1.0f;
 
     //- resolve occlusion against the previous frame's geometry before this
     //  frame's build replaces the build list.
@@ -2919,8 +2948,13 @@ UI_HoverTextFlush(void)
         }
     }
 
-    if(owner == null || owner->hover_time < g_ui_tooltip_delay)
+    if(owner == null)
     {
+        return;
+    }
+    if(owner->hover_time < g_ui_tooltip_delay)
+    {
+        ui->tooltip_pending_s = g_ui_tooltip_delay - owner->hover_time;
         return;
     }
 
@@ -3023,6 +3057,32 @@ UI_End(void)
 
     UI_FocusUpdate();
     UI_Animate();
+
+    // Continuous animation detection for the event-driven frame scheduler.
+    B32 anim_active = false;
+    for(U64 i = 0; i < ui->build_box_count; ++i)
+    {
+        UI_Box *box = ui->build_boxes[i];
+        F32 hot_target = UI_KeyMatch(box->key, ui->hot_key) ? 1.0f : 0.0f;
+        F32 active_target = UI_KeyMatch(box->key, ui->active_key) ? 1.0f : 0.0f;
+        if(Abs(box->hot_t - hot_target) > 0.0001f ||
+           Abs(box->active_t - active_target) > 0.0001f)
+        {
+            anim_active = true;
+            break;
+        }
+        if(box->flags & UI_BoxFlag_Scroll)
+        {
+            if(Abs(box->view_off.x - box->view_off_target.x) > 0.01f ||
+               Abs(box->view_off.y - box->view_off_target.y) > 0.01f)
+            {
+                anim_active = true;
+                break;
+            }
+        }
+    }
+    ui->anim_active = anim_active;
+
     UI_Prune();
 
     ui->last_box_count = ui->build_box_count;
@@ -3038,6 +3098,42 @@ UI_End(void)
     ui->style_stack_top = -1;
 
     Tele_PopFunc();
+}
+
+#define UI_WAKE_NEVER_MS 0xFFFFFFFFu
+
+// True while hot/active/scroll animations are still settling (continuous
+// frames expected at roughly 60 Hz).
+function B32
+UI_IsAnimating(void)
+{
+    return g_ui.anim_active;
+}
+
+// Milliseconds until the next UI-driven redraw (animation step, caret blink
+// toggle or tooltip delay), or UI_WAKE_NEVER_MS. Call after UI_End().
+function U32
+UI_NextWakeMs(void)
+{
+    U32 best = UI_WAKE_NEVER_MS;
+
+    if(g_ui.anim_active)
+    {
+        best = 16;
+    }
+    if(g_ui.caret_next_toggle_s >= 0.0f)
+    {
+        U64 ms = (U64)ceilf(g_ui.caret_next_toggle_s * 1000.0f);
+        if(ms < 1) ms = 1;
+        if(ms < best) best = (U32)ms;
+    }
+    if(g_ui.tooltip_pending_s >= 0.0f)
+    {
+        U64 ms = (U64)ceilf(g_ui.tooltip_pending_s * 1000.0f);
+        if(ms < 1) ms = 1;
+        if(ms < best) best = (U32)ms;
+    }
+    return best;
 }
 
 function UI_Box *
@@ -4202,12 +4298,21 @@ UI_TextInput(UI_Key key, UI_TextEdit *edit, UI_BoxFlags extra_flags, UI_Size wid
             box->string = String8Buffer_View(&edit->text);
         }
 
-        edit->blink_t += ui->dt;
+        // Caret blink uses wall-clock time: 0.53 s on / 0.53 s off.
+        edit->blink_t = fmodf(edit->blink_t + ui->dt_real, 1.06f);
+        if(edit->blink_t < 0.0f) edit->blink_t += 1.06f;
 
         box->text_caret = edit->cursor;
         box->text_sel_begin = UI_TextSelMin(edit);
         box->text_sel_end = UI_TextSelMax(edit);
         box->text_caret_on = edit->blink_t < 0.53f;
+
+        F32 toggle_in = box->text_caret_on ? (0.53f - edit->blink_t)
+                                           : (1.06f - edit->blink_t);
+        if(ui->caret_next_toggle_s < 0.0f || toggle_in < ui->caret_next_toggle_s)
+        {
+            ui->caret_next_toggle_s = toggle_in;
+        }
     }
     else
     {

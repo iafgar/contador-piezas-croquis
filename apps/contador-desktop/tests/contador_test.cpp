@@ -1449,6 +1449,34 @@ TestAutosave(Arena *arena)
         Check(Autosave_CanWriteNow(&s2, 10000));
     }
 
+    // Next-deadline helper matches the can-write conditions.
+    {
+        AutosaveState s = {};
+        Autosave_Init(&s);
+        Check(Autosave_NextDeadlineMs(&s) == 0);
+
+        Autosave_MarkDirty(&s, 1000);
+        // next_save = 6000, debounce = 1280, max dirty = 11000.
+        Check(Autosave_NextDeadlineMs(&s) == 6000);
+
+        Autosave_MarkDirty(&s, 5900);
+        // debounce = 6180 defers the write past the 5 s tick.
+        Check(Autosave_NextDeadlineMs(&s) == 6180);
+        Check(!Autosave_CanWriteNow(&s, 6179));
+        Check(Autosave_CanWriteNow(&s, 6180));
+
+        Autosave_MarkDirty(&s, 10900);
+        // max dirty at 11000 beats the 280 ms debounce (11180).
+        Check(Autosave_NextDeadlineMs(&s) == 11000);
+
+        s.state = DocSaveState_Error;
+        s.next_save_ms = 15000;
+        Check(Autosave_NextDeadlineMs(&s) == 15000);
+
+        Autosave_MarkSaved(&s);
+        Check(Autosave_NextDeadlineMs(&s) == 0);
+    }
+
     // File-backed update, debounce, flush, manual save/compact and reopen.
     {
         DocModel model = {};

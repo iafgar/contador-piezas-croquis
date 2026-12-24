@@ -86,6 +86,21 @@ Autosave_MarkDirty(AutosaveState *save, U64 now_ms)
     Autosave_ClearError(save);
 }
 
+// Earliest absolute time (ms) at which Autosave_Update would write, or 0 when
+// no write is pending (clean/saving). Uses the same conditions as
+// Autosave_CanWriteNow so the event loop can sleep until the deadline.
+function U64
+Autosave_NextDeadlineMs(const AutosaveState *save)
+{
+    if(!save) return 0;
+    if(save->state != DocSaveState_Dirty && save->state != DocSaveState_Error) return 0;
+
+    U64 debounce_at = save->last_edit_ms + AUTOSAVE_DEBOUNCE_MS;
+    U64 max_dirty_at = save->dirty_since_ms + AUTOSAVE_MAX_DIRTY_MS;
+    U64 edit_ready_at = (debounce_at < max_dirty_at) ? debounce_at : max_dirty_at;
+    return (save->next_save_ms > edit_ready_at) ? save->next_save_ms : edit_ready_at;
+}
+
 function B8
 Autosave_CanWriteNow(const AutosaveState *save, U64 now_ms)
 {

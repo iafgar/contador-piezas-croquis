@@ -335,9 +335,18 @@ typedef struct App
 
     U64 now_ms;
     B8 quit_requested;
+    B8 needs_frame; // set by platform input and app actions; cleared before a frame
 } App;
 
 global_var App g_capp = {};
+
+#define APP_WAKE_NEVER_MS 0xFFFFFFFFu
+
+function void
+App_RequestFrame(void)
+{
+    g_capp.needs_frame = true;
+}
 
 // Forward declaration; implemented in ui_shell.h.
 typedef enum AppActionKind
@@ -1596,6 +1605,7 @@ App_InlineRenameEnd(App *app)
         g_ui.focus_key = UI_KeyZero();
     }
     app->inline_rename = {};
+    App_RequestFrame();
 }
 
 function void
@@ -1792,6 +1802,7 @@ App_InlineRenameAfterBuild(App *app, AppUiAction *action, U64 now_ms, B8 focus_l
             g_ui.focus_key = App_InlineRenameKey();
             st->focus_pending = true;
             *action = {};
+            App_RequestFrame();
         }
         return;
     }
@@ -2649,6 +2660,41 @@ App_TakeQuitRequest(void)
     return result;
 }
 
+// Milliseconds until the next timer-driven redraw (autosave, toast expiry or
+// UI deadline), or APP_WAKE_NEVER_MS when the app can sleep until input.
+function U32
+App_NextWakeMs(App *app, U64 now_ms)
+{
+    U64 earliest = 0; // absolute ms, 0 = none
+
+    for(U32 i = 0; i < app->toasts.count; i += 1)
+    {
+        U64 deadline = app->toasts.items[i].expire_ms;
+        if(earliest == 0 || deadline < earliest) earliest = deadline;
+    }
+
+    for(U32 i = 0; i < app->doc_count; i += 1)
+    {
+        U64 deadline = Autosave_NextDeadlineMs(&app->docs[i].save);
+        if(deadline != 0 && (earliest == 0 || deadline < earliest))
+        {
+            earliest = deadline;
+        }
+    }
+
+    U32 best = APP_WAKE_NEVER_MS;
+    if(earliest != 0)
+    {
+        U64 rel = (earliest > now_ms) ? (earliest - now_ms) : 0;
+        best = (rel > 0xFFFFFFFEu) ? APP_WAKE_NEVER_MS : (U32)rel;
+    }
+
+    U32 ui_ms = UI_NextWakeMs();
+    if(ui_ms < best) best = ui_ms;
+
+    return best;
+}
+
 function void
 App_ApplyAction(App *app, AppUiAction *action, U64 now_ms)
 {
@@ -3029,6 +3075,10 @@ App_ApplyAction(App *app, AppUiAction *action, U64 now_ms)
 
         default: break;
     }
+
+    // The action mutated state after the shell was built for this frame; draw
+    // the result on the next one even if no new input arrives.
+    App_RequestFrame();
 }
 
 //

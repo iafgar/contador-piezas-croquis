@@ -903,6 +903,18 @@ Time_GetMicrosecondsSince(S64 count)
     return Time_GetSecondsSince(count) * 1000.0 * 1000.0;
 }
 
+function U64
+Time_GetElapsedMilliseconds(void)
+{
+    if(g_app.start_time == 0)
+    {
+        return 0;
+    }
+    F64 seconds = Time_TicksToSeconds(Time_GetTicks() - g_app.start_time);
+    if(seconds <= 0.0) return 0;
+    return (U64)(seconds * 1000.0 + 0.5);
+}
+
 //
 // IMAGE LOADING
 //
@@ -2423,7 +2435,7 @@ D3D11_SaveScreenshot(char *path)
 }
 
 function void
-App_DrawFrame(F64 elapsed_seconds, B8 live_resize)
+App_DrawFrame(F64 elapsed_seconds, B8 sync_present)
 {
     Tele_PushFunc();
     (void)elapsed_seconds;
@@ -2487,9 +2499,9 @@ App_DrawFrame(F64 elapsed_seconds, B8 live_resize)
     ID3D11DeviceContext_PSSetShaderResources(g_app.context, 0, 1, &null_srv);
 
     Tele_PushScope("D3D.Present");
-    // Live resize frames present without vsync so the modal sizing loop is not
-    // blocked waiting for a vblank; normal frames keep the vsync pacing.
-    UINT sync_interval = (USE_VSYNC && !live_resize) ? 1 : 0;
+    // Event-triggered and live-resize frames present immediately (no vblank
+    // wait); only continuous animations/telemetry capture keep vsync pacing.
+    UINT sync_interval = (USE_VSYNC && sync_present) ? 1 : 0;
     HRESULT present_hr = IDXGISwapChain_Present(g_app.swap_chain, sync_interval, 0);
     Tele_PopScope();
 
@@ -2746,7 +2758,7 @@ Input_SetMouseState(int button, bool is_down)
     g_app.input.mouse_down[button] = is_down;
 }
 
-function void App_RenderFrame(B8 live_resize);
+function void App_RenderFrame(B8 sync_present);
 
 function LRESULT CALLBACK
 WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -2769,6 +2781,20 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     {
         return 1;
     } break;
+    case WM_PAINT:
+    {
+        // Drawing is done through D3D; validate so the invalid region does not
+        // keep generating WM_PAINT, and schedule a redraw for the event.
+        ValidateRect(hwnd, NULL);
+    } break;
+    case WM_SHOWWINDOW:
+    case WM_ACTIVATE:
+    case WM_DPICHANGED:
+    {
+        LRESULT result = DefWindowProcW(hwnd, msg, wparam, lparam);
+        App_RequestFrame();
+        return result;
+    } break;
     case WM_KEYDOWN:
     //case WM_SYSKEYDOWN:
     {
@@ -2777,6 +2803,11 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         // keep repeats flowing to the event queue (text editing needs them) but
         // `pressed[]` still only fires on the first press (see Input_SetKeyState).
         Input_SetKeyState(key, true);
+
+        if(key == VK_F10 && !(lparam & (1LL << 30)))
+        {
+            Tele_CaptureRequest(TELE_CAPTURE_MAX_FRAMES);
+        }
 
         UI_Event event = {};
         event.kind = UI_EventKind_Key;
@@ -2896,8 +2927,13 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 if(g_app.running && !g_app.in_frame)
                 {
                     D3D11_ApplyPendingResize();
-                    App_RenderFrame(true);
+                    // Consume the request set by the messages pumped so far;
+                    // anything raised by the frame itself (e.g. an action) sets
+                    // it again and gets its own follow-up frame.
+                    g_capp.needs_frame = false;
+                    App_RenderFrame(false);
                     Input_ResetTransitions();
+                    return 0;
                 }
             }
         }
@@ -2906,6 +2942,8 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
 
+    // Every handled system/input event may change what is on screen.
+    App_RequestFrame();
     return 0;
 }
 
@@ -3028,7 +3066,7 @@ Platform_Shutdown(void)
 }
 
 function void
-App_RenderFrame(B8 live_resize)
+App_RenderFrame(B8 sync_present)
 {
     if(g_app.in_frame)
     {
@@ -3106,10 +3144,12 @@ App_RenderFrame(B8 live_resize)
     F32 delta_seconds = (F32)delta;
 
     Tele_PushScope("UI.Begin");
+    // UI_Begin clamps the dt used to integrate animations but keeps the real
+    // delta for wall-clock timers (double click, caret blink, tooltips).
     UI_Begin(&g_font.data, UI_FONT_SIZE_DEFAULT,
              Rng2F32_FromXYWH(0.0f, 0.0f, (F32)g_app.render_width, (F32)g_app.render_height),
              ui_input,
-             Clamp(0.0f, delta_seconds, 0.1f));
+             delta_seconds);
     Tele_PopScope();
 
     Tele_PushScope("App.UI");
@@ -3121,7 +3161,7 @@ App_RenderFrame(B8 live_resize)
     UI_End();
     Tele_PopScope();
 
-    App_DrawFrame(elapsed, live_resize);
+    App_DrawFrame(elapsed, sync_present);
 
     if(g_app.device_lost)
     {
@@ -3244,12 +3284,50 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
     g_app.running = true;
     g_app.start_time = Time_GetTicks();
     g_app.previous_frame = g_app.start_time;
+    g_capp.needs_frame = true;
 
     while (g_app.running)
     {
-        Tele_FrameBegin();
+        // Sleep until input arrives or the next timer deadline (autosave, toast
+        // expiry, UI animation/caret/tooltip). While minimized there is nothing
+        // to draw: only wait for messages.
+        if (!g_capp.needs_frame)
+        {
+            if (IsIconic(hwnd))
+            {
+                MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+            else
+            {
+                U64 now_ms = Time_GetElapsedMilliseconds();
+                U32 wake_ms = App_NextWakeMs(&g_capp, now_ms);
+                if (wake_ms == APP_WAKE_NEVER_MS)
+                {
+                    MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                }
+                else if (wake_ms == 0)
+                {
+                    g_capp.needs_frame = true;
+                }
+                else
+                {
+                    DWORD wait_result = MsgWaitForMultipleObjectsEx(0, NULL, (DWORD)wake_ms,
+                                                                    QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                    if (wait_result == WAIT_TIMEOUT)
+                    {
+                        g_capp.needs_frame = true;
+                    }
+                }
+            }
+        }
 
-        Tele_PushScope("OS.Pump");
+        // Keep the cached timestamp fresh for platform callbacks such as
+        // WM_CLOSE, which can run while no frame has been built recently.
+        g_capp.now_ms = Time_GetElapsedMilliseconds();
+
+        // Input transitions belong to the frame that consumes them: clear them
+        // only right before pumping, never while idling or after the event that
+        // woke the loop would already have been recorded.
         Input_ResetTransitions();
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
         {
@@ -3261,42 +3339,44 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        Tele_PopScope();
-
         if (!g_app.running)
         {
-            Tele_FrameAbort();
             break;
         }
 
         if (IsIconic(hwnd))
         {
-            Tele_FrameAbort();
-            WaitMessage();
+            g_capp.needs_frame = false;
             continue;
         }
+
+        if (!g_capp.needs_frame)
+        {
+            // A message that does not change the visible state; go back to sleep.
+            continue;
+        }
+
+        g_capp.needs_frame = false;
 
         // Apply a resize requested by WM_SIZE before touching any render target.
         D3D11_ApplyPendingResize();
 
-        if(g_app.input.pressed[VK_F10])
-        {
-            Tele_CaptureRequest(TELE_CAPTURE_MAX_FRAMES);
-        }
+        B8 capturing = (g_tele.capture_pending || g_tele.capture_active) ? true : false;
+        B8 continuous = (B8)(UI_IsAnimating() || capturing);
 
-        // Pace to the presentation queue: the waitable object blocks until the
-        // swap chain can accept another frame, so the CPU neither runs ahead
-        // nor busy-spins. The timeout keeps a lost/occluded device from
-        // hanging the loop.
-        if(g_app.frame_latency_waitable)
+        Tele_FrameBegin();
+
+        // Only continuous animations/telemetry capture wait for the presentation
+        // queue and present with vsync. On-demand frames present immediately.
+        if (continuous && g_app.frame_latency_waitable)
         {
             Tele_PushScope("Present.Wait");
             WaitForSingleObject(g_app.frame_latency_waitable, 100);
             Tele_PopScope();
         }
 
-        App_RenderFrame(false);
-        if(App_TakeQuitRequest())
+        App_RenderFrame(continuous);
+        if (App_TakeQuitRequest())
         {
             DestroyWindow(hwnd);
         }
@@ -3312,6 +3392,13 @@ wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd)
         g_app.render_metrics.draw_ms = (F32)Tele_GetLastInclusiveMs("D3D11_DrawDrawList");
 
         g_app.last_metrics = g_app.render_metrics;
+
+        // Continuous animation and telemetry capture run back-to-back frames;
+        // discrete UI deadlines (caret/tooltip) are picked up by App_NextWakeMs.
+        if (UI_IsAnimating() || g_tele.capture_pending || g_tele.capture_active)
+        {
+            g_capp.needs_frame = true;
+        }
     }
 
     App_Shutdown();
