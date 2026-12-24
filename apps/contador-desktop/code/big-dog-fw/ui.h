@@ -828,6 +828,23 @@ global_var Vec4F32 g_ui_scrollbar_thumb_active = {0.90f, 0.94f, 1.00f, 1.00f};
 // seconds a box must stay hovered before its hover text is shown.
 global_var F32 g_ui_tooltip_delay = 0.5f;
 
+// Exponential approach rates, in base-2 "halvings per second": half of the
+// remaining gap closes every 1/rate seconds. All UI transitions use the same
+// stateful formula (target overwritten each frame, current value as state), so
+// changing the target mid-animation continues smoothly without a reset path.
+// See "The Function Is a Lie" (Ryan Fleury).
+global_var F32 g_ui_hot_rate = 36.0f;
+global_var F32 g_ui_active_rate = 50.0f;
+global_var F32 g_ui_scroll_rate = 26.0f;
+
+function F32
+UI_Approach(F32 value, F32 target, F32 rate, F32 dt)
+{
+    F32 t = 1.0f - powf(2.0f, -rate * dt);
+    t = Clamp(0.0f, t, 1.0f);
+    return value + (target - value) * t;
+}
+
 //
 // STATE / CACHE
 //
@@ -2416,9 +2433,6 @@ UI_ScrollUpdate(void)
         }
     }
 
-    F32 f = 1.0f - expf(-18.0f * ui->dt);
-    f = Clamp(0.0f, f, 1.0f);
-
     for(U64 i = 0; i < ui->build_box_count; ++i)
     {
         UI_Box *box = ui->build_boxes[i];
@@ -2428,16 +2442,16 @@ UI_ScrollUpdate(void)
         {
             F32 max_off = Max(0.0f, box->view_bounds.x - UI_ContentSize(box, Axis2_X));
             box->view_off_target.x = Clamp(0.0f, box->view_off_target.x, max_off);
-            box->view_off.x += (box->view_off_target.x - box->view_off.x) * f;
-            if(Abs(box->view_off_target.x - box->view_off.x) < 0.05f) box->view_off.x = box->view_off_target.x;
+            box->view_off.x = UI_Approach(box->view_off.x, box->view_off_target.x,
+                                          g_ui_scroll_rate, ui->dt);
         }
 
         if(box->flags & UI_BoxFlag_ScrollY)
         {
             F32 max_off = Max(0.0f, box->view_bounds.y - UI_ContentSize(box, Axis2_Y));
             box->view_off_target.y = Clamp(0.0f, box->view_off_target.y, max_off);
-            box->view_off.y += (box->view_off_target.y - box->view_off.y) * f;
-            if(Abs(box->view_off_target.y - box->view_off.y) < 0.05f) box->view_off.y = box->view_off_target.y;
+            box->view_off.y = UI_Approach(box->view_off.y, box->view_off_target.y,
+                                          g_ui_scroll_rate, ui->dt);
         }
     }
 }
@@ -2669,11 +2683,6 @@ UI_Animate(void)
 {
     UI_State *ui = &g_ui;
 
-    F32 hot_rate = 25.0f;
-    F32 active_rate = 35.0f;
-    F32 hot_f = Clamp(0.0f, 1.0f - expf(-hot_rate * ui->dt), 1.0f);
-    F32 active_f = Clamp(0.0f, 1.0f - expf(-active_rate * ui->dt), 1.0f);
-
     for(U64 i = 0; i < ui->build_box_count; ++i)
     {
         UI_Box *box = ui->build_boxes[i];
@@ -2681,11 +2690,8 @@ UI_Animate(void)
         F32 hot_target = UI_KeyMatch(box->key, ui->hot_key) ? 1.0f : 0.0f;
         F32 active_target = UI_KeyMatch(box->key, ui->active_key) ? 1.0f : 0.0f;
 
-        box->hot_t += (hot_target - box->hot_t) * hot_f;
-        box->active_t += (active_target - box->active_t) * active_f;
-
-        if(Abs(box->hot_t - hot_target) < 0.002f) box->hot_t = hot_target;
-        if(Abs(box->active_t - active_target) < 0.002f) box->active_t = active_target;
+        box->hot_t = UI_Approach(box->hot_t, hot_target, g_ui_hot_rate, ui->dt);
+        box->active_t = UI_Approach(box->active_t, active_target, g_ui_active_rate, ui->dt);
     }
 }
 
@@ -3065,16 +3071,16 @@ UI_End(void)
         UI_Box *box = ui->build_boxes[i];
         F32 hot_target = UI_KeyMatch(box->key, ui->hot_key) ? 1.0f : 0.0f;
         F32 active_target = UI_KeyMatch(box->key, ui->active_key) ? 1.0f : 0.0f;
-        if(Abs(box->hot_t - hot_target) > 0.0001f ||
-           Abs(box->active_t - active_target) > 0.0001f)
+        if(Abs(box->hot_t - hot_target) > 0.002f ||
+           Abs(box->active_t - active_target) > 0.002f)
         {
             anim_active = true;
             break;
         }
         if(box->flags & UI_BoxFlag_Scroll)
         {
-            if(Abs(box->view_off.x - box->view_off_target.x) > 0.01f ||
-               Abs(box->view_off.y - box->view_off_target.y) > 0.01f)
+            if(Abs(box->view_off.x - box->view_off_target.x) > 0.05f ||
+               Abs(box->view_off.y - box->view_off_target.y) > 0.05f)
             {
                 anim_active = true;
                 break;
@@ -5764,7 +5770,12 @@ UI_TextLabelDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Font *font)
     }
 
     F32 baseline = content.p0.y + (Rng2F32_Height(content) - visual_height) * valign + font->ascent * scale;
-    Vec4F32 text_color = UI_ColorOpacity(box->text_color, box->opacity);
+    Vec4F32 base_text = box->text_color;
+    if(box->flags & UI_BoxFlag_DrawHotEffects)
+    {
+        base_text = Vec4F32_Lerp(base_text, V4(1.0f, 1.0f, 1.0f, base_text.a), box->hot_t * 0.22f);
+    }
+    Vec4F32 text_color = UI_ColorOpacity(base_text, box->opacity);
 
     if(box->flags & UI_BoxFlag_DisableTrunc)
     {

@@ -111,6 +111,14 @@ El framework debe poder ejecutarse y verificarse sin un humano delante:
 - La interacción usa la geometría del frame anterior; el dibujo usa la actual.
 - Layout propio (column/row/overlay, tamaños pixel/texto/porcentaje/fill).
 - Texto con atlas de fuente + fila blanca para geometría sólida.
+- **Animaciones**: todas las transiciones visuales usan acercamiento exponencial base 2
+  sin estado de inicio/fin (`UI_Approach`):
+  `value += (target - value) * (1 - 2^(-rate * dt))`.
+  El `target` se reescribe cada frame y el valor actual sigue desde donde esté; no hay
+  resets, easing lineal ni interpolación por tiempo transcurrido. `rate` se expresa en
+  "halvings por segundo" (la mitad del gap se cierra cada `1/rate` segundos).
+  Las tolerancias solo sirven para dejar de pedir frames, nunca para forzar el valor al
+  target. Referencia: Ryan Fleury, *"The Function Is a Lie"*.
 
 ## 10. Errores y logging
 

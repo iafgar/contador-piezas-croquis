@@ -6,6 +6,24 @@
 
 #include "app.h"
 
+// Hover/pressed overlay for tree rows. Rows without selection have a fully
+// transparent background, so the core hot tint has no alpha to modulate; this
+// draws a themed accent wash driven by the animated hot/active values.
+function void
+UiTree_NodeRowDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *user)
+{
+    (void)user;
+    F32 hot = Clamp(0.0f, box->hot_t, 1.0f);
+    F32 active = Clamp(0.0f, box->active_t, 1.0f);
+    if(hot <= 0.001f && active <= 0.001f) return;
+
+    Vec4F32 wash = Theme_Alpha(Theme_Accent, 0.09f * hot + 0.11f * active);
+    wash = UI_ColorOpacity(wash, box->opacity);
+    R_SetClip(dl, clip);
+    R_PushRect(dl, rect, wash);
+    R_SetClip(dl, clip);
+}
+
 function UI_Signal
 UiTree_NodeRow(String8 label, B8 selected, F32 pad_left, F32 font_size,
                F32 selected_bg_alpha, F32 selected_border_alpha)
@@ -18,6 +36,7 @@ UiTree_NodeRow(String8 label, B8 selected, F32 pad_left, F32 font_size,
     UI_SetNextBorderColor(selected ? Theme_Alpha(Theme_Accent, selected_border_alpha)
                                    : Theme_Alpha(Theme_Line, 0.0f));
     UI_SetNextTextColor(selected ? Theme_Text : Theme_Muted);
+    UI_SetNextCustomDraw(UiTree_NodeRowDraw, null);
     UI_Signal sig = {};
     UI_TextSize(font_size)
     {
@@ -45,7 +64,7 @@ UiTree_AddButton(String8 label, F32 pad_left)
         UI_Box *box = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
                                  UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
                                  UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
-                                 UI_BoxFlag_Clip, label);
+                                 UI_BoxFlag_DrawActiveEffects | UI_BoxFlag_Clip, label);
         sig = UI_SignalFromBox(box);
     }
     return sig;
