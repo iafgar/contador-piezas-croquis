@@ -106,6 +106,7 @@ UI_TabItem(UI_Key key, UI_TabItemOpt opt)
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextAlign(Axis2_Y, UI_Align_Center);
     UI_SetNextGap(6.0f);
+    UI_SetNextCornerRadius(Theme_Radius_Sm);
     UI_SetNextBg(opt.active ? Theme_Panel2 : Theme_Alpha(Theme_Panel, 0.0f));
     UI_SetNextBorderColor(opt.active ? Theme_Line : Theme_Alpha(Theme_Line, 0.0f));
 
@@ -136,6 +137,7 @@ UI_TabItem(UI_Key key, UI_TabItemOpt opt)
         UI_SetNextPrefSize(Axis2_X, UI_Px(18.0f, 0.0f));
         UI_SetNextPrefSize(Axis2_Y, UI_Px(18.0f, 0.0f));
         UI_SetNextPad(0.0f);
+        UI_SetNextCornerRadius(Theme_Radius_Sm);
         UI_SetNextBg(Theme_Alpha(Theme_Panel2, 0.0f));
         UI_SetNextBorderColor(Theme_Alpha(Theme_Line, 0.0f));
         UI_SetNextTextColor(Theme_Muted);

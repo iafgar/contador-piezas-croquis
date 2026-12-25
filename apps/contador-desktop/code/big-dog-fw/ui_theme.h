@@ -17,6 +17,11 @@ global_var const Vec4F32 Theme_Amber  = {0.984314f, 0.749020f, 0.141176f, 1.0f};
 global_var const Vec4F32 Theme_Danger = {0.984314f, 0.443137f, 0.521569f, 1.0f}; // #fb7185
 global_var const Vec4F32 Theme_Page   = {1.0f, 1.0f, 1.0f, 1.0f};               // #ffffff
 
+// Rounded corner tokens (kept subtle on purpose).
+global_var const F32 Theme_Radius_Sm = 4.0f;
+global_var const F32 Theme_Radius_Md = 6.0f;
+global_var const F32 Theme_Radius_Lg = 8.0f;
+
 function Vec4F32
 Theme_Alpha(Vec4F32 color, F32 alpha)
 {
@@ -27,6 +32,7 @@ Theme_Alpha(Vec4F32 color, F32 alpha)
 function UI_Signal
 Theme_Button(String8 label, Vec4F32 bg, Vec4F32 border, Vec4F32 text_color, B8 disabled)
 {
+    UI_SetNextCornerRadius(Theme_Radius_Sm);
     UI_SetNextBg(bg);
     UI_SetNextBorderColor(border);
     UI_SetNextTextColor(text_color);
@@ -84,6 +90,7 @@ UI_ImagePanel(R_Texture *tex, Rng2F32 uv, UI_Size width, UI_Size height)
 {
     UI_SetNextPrefSize(Axis2_X, width);
     UI_SetNextPrefSize(Axis2_Y, height);
+    UI_SetNextCornerRadius(Theme_Radius_Md);
     UI_SetNextFlags(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_DrawImage);
     UI_SetNextBg(Theme_Page);
     UI_SetNextBorderColor(Theme_Line);
@@ -99,6 +106,7 @@ Ui_ImageThumb(R_Texture *tex, Rng2F32 uv, UI_Size width, UI_Size height, String8
 {
     UI_SetNextPrefSize(Axis2_X, width);
     UI_SetNextPrefSize(Axis2_Y, height);
+    UI_SetNextCornerRadius(Theme_Radius_Md);
     if(tex && uv.p1.x > uv.p0.x && uv.p1.y > uv.p0.y)
     {
         UI_SetNextFlags(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_DrawImage);
@@ -126,6 +134,7 @@ Ui_SmallButton(String8 label, Vec4F32 bg, Vec4F32 border, Vec4F32 text_color, B8
     UI_SetNextPrefSize(Axis2_X, UI_TextContent(0.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Px(23.0f, 0.0f));
     UI_SetNextPadding(UI_InsetsMake(7.0f, 2.0f, 7.0f, 2.0f));
+    UI_SetNextCornerRadius(Theme_Radius_Sm);
     UI_SetNextBg(bg);
     UI_SetNextBorderColor(border);
     UI_SetNextTextColor(text_color);
@@ -187,6 +196,7 @@ Ui_FullSelectButton(String8 label, B8 disabled)
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Px(32.0f, 0.0f));
     UI_SetNextPadding(UI_InsetsMake(10.0f, 4.0f, 8.0f, 4.0f));
+    UI_SetNextCornerRadius(Theme_Radius_Sm);
     UI_SetNextBg(Theme_Panel2);
     UI_SetNextBorderColor(Theme_Line);
     UI_SetNextTextColor(Theme_Text);
@@ -395,6 +405,7 @@ Ui_AlertBox(String8 text, Vec4F32 color)
     UI_SetNextLayoutKind(UI_Layout_Column);
     UI_SetNextPad(0.0f);
     UI_SetNextGap(3.0f);
+    UI_SetNextCornerRadius(Theme_Radius_Sm);
     UI_SetNextBg(Theme_Alpha(color, 0.10f));
     UI_SetNextBorderColor(Theme_Alpha(color, 0.55f));
     String8 prefix = String8_Format(g_ui.frame_arena, "alert_%llx",
