@@ -224,25 +224,54 @@ UiInspector_BuildPiece(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croq
         Ui_AlertBox(text, Theme_Amber);
     }
 
-    UiInspector_TextField(app, doc, S("Clave"), false, &ed->clave,
-                          UI_KeyFromCString("###insp_clave"), &pieza->clave, false,
-                          InspField_Clave, now_ms);
-    UiInspector_TextField(app, doc, S("Eje"), false, &ed->eje,
-                          UI_KeyFromCString("###insp_eje"), &pieza->eje, false,
-                          InspField_Eje, now_ms);
-    UiInspector_TextField(app, doc, S("Área"), false, &ed->area,
-                          UI_KeyFromCString("###insp_area"), &pieza->area, false,
-                          InspField_Area, now_ms);
-    UiInspector_TextField(app, doc, S("Referencia"), false, &ed->referencia,
-                          UI_KeyFromCString("###insp_ref"), &pieza->referencia, false,
-                          InspField_Referencia, now_ms);
-    UiInspector_TextField(app, doc, S("Núm. de estimación"), true, &ed->estimacion,
-                          UI_KeyFromCString("###insp_est"), &pieza->num_estimacion,
-                          v.estimacion_missing, InspField_Estimacion, now_ms);
-    UiInspector_TextField(app, doc, S("Núm. de generador"), true, &ed->generador,
-                          UI_KeyFromCString("###insp_gen"), &pieza->num_generador,
-                          v.generador_missing || v.generador_invalid,
-                          InspField_Generador, now_ms);
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
+    UI_SetNextLayoutKind(UI_Layout_Row);
+    UI_SetNextGap(8.0f);
+    UI_SetNextPad(0.0f);
+    UI_Box *clave_eje_row = UI_BoxMake(0, S("###insp_clave_eje_row"));
+    UI_Parent(clave_eje_row)
+    {
+        UiInspector_TextField(app, doc, S("Clave"), false, &ed->clave,
+                              UI_KeyFromCString("###insp_clave"), &pieza->clave, false,
+                              InspField_Clave, now_ms);
+        UiInspector_TextField(app, doc, S("Eje"), false, &ed->eje,
+                              UI_KeyFromCString("###insp_eje"), &pieza->eje, false,
+                              InspField_Eje, now_ms);
+    }
+
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
+    UI_SetNextLayoutKind(UI_Layout_Row);
+    UI_SetNextGap(8.0f);
+    UI_SetNextPad(0.0f);
+    UI_Box *area_ref_row = UI_BoxMake(0, S("###insp_area_ref_row"));
+    UI_Parent(area_ref_row)
+    {
+        UiInspector_TextField(app, doc, S("Área"), false, &ed->area,
+                              UI_KeyFromCString("###insp_area"), &pieza->area, false,
+                              InspField_Area, now_ms);
+        UiInspector_TextField(app, doc, S("Referencia"), false, &ed->referencia,
+                              UI_KeyFromCString("###insp_ref"), &pieza->referencia, false,
+                              InspField_Referencia, now_ms);
+    }
+
+    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
+    UI_SetNextLayoutKind(UI_Layout_Row);
+    UI_SetNextGap(8.0f);
+    UI_SetNextPad(0.0f);
+    UI_Box *num_row = UI_BoxMake(0, S("###insp_num_row"));
+    UI_Parent(num_row)
+    {
+        UiInspector_TextField(app, doc, S("Núm. de estimación"), true, &ed->estimacion,
+                              UI_KeyFromCString("###insp_est"), &pieza->num_estimacion,
+                              v.estimacion_missing, InspField_Estimacion, now_ms);
+        UiInspector_TextField(app, doc, S("Núm. de generador"), true, &ed->generador,
+                              UI_KeyFromCString("###insp_gen"), &pieza->num_generador,
+                              v.generador_missing || v.generador_invalid,
+                              InspField_Generador, now_ms);
+    }
     Ui_HintText(S("Estimación admite texto (por ejemplo 1 rev. 3). Generador: solo números."));
 
     UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
@@ -319,8 +348,6 @@ UiInspector_Build(App *app, AppUiAction *action)
                                    S("###inspector"));
     UI_Parent(inspector)
     {
-        Ui_HeaderText(S("Inspector"), Theme_Text, 16.0f);
-
         UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
         UI_SetNextPrefSize(Axis2_Y, UI_Fill(1.0f, 1.0f));
         UI_SetNextPad(0.0f);
