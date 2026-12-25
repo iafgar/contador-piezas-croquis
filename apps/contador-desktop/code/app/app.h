@@ -5,22 +5,19 @@
 
 #include "../big-dog-fw/base.h"
 #include "../big-dog-fw/ui.h"
+#include "../big-dog-fw/ui_theme.h"
+#include "../big-dog-fw/ui_view2d.h"
+#include "../big-dog-fw/ui_toast.h"
+#include "../big-dog-fw/ui_modal.h"
+#include "../big-dog-fw/ui_image_crop.h"
+#include "../big-dog-fw/ui_tree.h"
 #include "model.h"
 #include "doc_file.h"
 #include "autosave.h"
-#include "ui_theme.h"
 #include "images.h"
 
 #define APP_NO_DOC 0xFFFFFFFFu
-#define APP_TOAST_CAP 8
-#define APP_TOAST_TEXT_CAP 220
 #define APP_CONFIRM_TEXT_CAP 560
-
-typedef struct View2D
-{
-    F32 scale, x, y;
-    B8 ready;
-} View2D;
 
 typedef enum ToolKind
 {
@@ -61,7 +58,7 @@ typedef struct DocUi
     TreeNodeKind tree_sel_kind; // explicit selected tree node for F2
     IdList expanded_edificios;
     IdList expanded_bloques;
-    View2D view;
+    UI_View2D view;
     ToolKind tool;
     DraftPolygon drawing;
     Vec2F32 drawing_pointer;
@@ -110,29 +107,6 @@ typedef struct Doc
     DocUi ui;
     AssetTextureCache textures;
 } Doc;
-
-typedef enum ToastKind
-{
-    Toast_Info,
-    Toast_Success,
-    Toast_Warn,
-    Toast_Error,
-} ToastKind;
-
-typedef struct Toast
-{
-    ToastKind kind;
-    U32 text_len;
-    char text[APP_TOAST_TEXT_CAP];
-    U64 created_ms;
-    U64 expire_ms;
-} Toast;
-
-typedef struct ToastQueue
-{
-    Toast items[APP_TOAST_CAP];
-    U32 count;
-} ToastQueue;
 
 typedef enum ConfirmAction
 {
@@ -189,17 +163,11 @@ typedef struct CropModalState
     U64 doc_id;
     U64 edificio_id;
     U64 bloque_id;
-    U32 image_w;
-    U32 image_h;
     U8 *bytes;
     USize size;
     U32 name_len;
     char name[512];
-    F32 sel_x, sel_y, sel_w, sel_h;
-    B8 dragging;
-    F32 drag_x, drag_y;
-    R_Texture preview_tex;
-    B8 preview_ok;
+    UI_ImageCropState image;
 } CropModalState;
 
 typedef struct CueModalState
@@ -301,16 +269,12 @@ typedef struct TreeContextMenu
 
 typedef struct InlineRenameState
 {
-    B8 active;
     U64 doc_id;
     TreeNodeKind kind;
     U64 edificio_id;
     U64 bloque_id;
     U64 croquis_id;
-    UI_TextEdit edit;
-    B8 focus_pending;
-    B8 click_inside;
-    B8 built_this_frame;
+    UI_TreeRename rename;
 } InlineRenameState;
 
 typedef struct App
@@ -326,7 +290,7 @@ typedef struct App
     Arena inline_arena;  // inline tree rename buffer
     Arena inspector_arena; // inspector text edit buffers
 
-    ToastQueue toasts;
+    UI_ToastQueue toasts;
     ConfirmModal confirm;
     ModalState modal;
     TreeContextMenu tree_menu;
@@ -498,61 +462,17 @@ App_MakeExportName(Arena *arena, String8 path)
     return String8_Format(arena, "%.*s-export.cbor", (int)base.len, (char *)base.data);
 }
 
-function U32
-Toast_DurationMs(ToastKind kind)
-{
-    switch(kind)
-    {
-        case Toast_Success: return 3200;
-        case Toast_Warn: return 4500;
-        case Toast_Error: return 6500;
-        default: return 3500;
-    }
-}
-
 function void
-ToastQueue_Prune(ToastQueue *queue, U64 now_ms)
+App_ToastV(App *app, UI_ToastKind kind, U64 now_ms, const char *fmt, va_list args)
 {
-    U32 write = 0;
-    for(U32 i = 0; i < queue->count; i += 1)
-    {
-        if(queue->items[i].expire_ms > now_ms)
-        {
-            if(write != i) queue->items[write] = queue->items[i];
-            write += 1;
-        }
-    }
-    queue->count = write;
-}
-
-function void
-ToastQueue_Push(ToastQueue *queue, ToastKind kind, String8 text, U64 now_ms)
-{
-    ToastQueue_Prune(queue, now_ms);
-    if(queue->count == APP_TOAST_CAP)
-    {
-        Platform_MemMove(&queue->items[0], &queue->items[1], sizeof(Toast) * (APP_TOAST_CAP - 1));
-        queue->count -= 1;
-    }
-    Toast *toast = &queue->items[queue->count++];
-    *toast = {};
-    toast->kind = kind;
-    App_SetText(toast->text, ArrayCount(toast->text), &toast->text_len, text);
-    toast->created_ms = now_ms;
-    toast->expire_ms = now_ms + Toast_DurationMs(kind);
-}
-
-function void
-App_ToastV(App *app, ToastKind kind, U64 now_ms, const char *fmt, va_list args)
-{
-    char temp[APP_TOAST_TEXT_CAP];
+    char temp[UI_TOAST_TEXT_CAP];
     String8Buffer buf = String8Buffer_Fixed(temp, sizeof(temp) - 1);
     String8Buffer_PushVList(null, &buf, fmt, args);
-    ToastQueue_Push(&app->toasts, kind, String8{buf.data, buf.len}, now_ms);
+    UI_ToastQueue_Push(&app->toasts, kind, String8{buf.data, buf.len}, now_ms);
 }
 
 function void
-App_ToastF(App *app, ToastKind kind, U64 now_ms, const char *fmt, ...)
+App_ToastF(App *app, UI_ToastKind kind, U64 now_ms, const char *fmt, ...)
 {
     va_list args;
     va_start(args, fmt);
@@ -565,7 +485,7 @@ App_ToastError(App *app, const char *prefix, ErrorStatus *err, U64 now_ms)
 {
     String8 msg = ErrorStatus_Message(err);
     if(msg.len == 0) msg = S("sin detalle");
-    App_ToastF(app, Toast_Error, now_ms, "%s: %.*s", prefix, (int)msg.len, (char *)msg.data);
+    App_ToastF(app, UI_Toast_Error, now_ms, "%s: %.*s", prefix, (int)msg.len, (char *)msg.data);
 }
 
 function void
@@ -1072,7 +992,7 @@ App_TexturesRelease(Doc *doc)
     {
         if(doc->textures.entries[i].ok)
         {
-            D3D11_TextureRelease(&doc->textures.entries[i].tex);
+            R_TextureRelease(&doc->textures.entries[i].tex);
         }
     }
     doc->textures.entries = null;
@@ -1132,7 +1052,7 @@ App_TextureEnsure(Doc *doc, U64 asset_id, ErrorStatus *err)
     R_Texture tex = {};
     ErrorStatus local_err = {};
     if(asset->bytes && asset->size &&
-       D3D11_TextureFromImageMemory(asset->bytes, asset->size, false, &tex, &local_err))
+       R_TextureFromImageMemory(asset->bytes, asset->size, false, &tex, &local_err))
     {
         entry->tex = tex;
         entry->ok = true;
@@ -1282,7 +1202,7 @@ App_CreateNewDoc(App *app, String8 path, U64 now_ms)
     if(existing != APP_NO_DOC)
     {
         app->active_doc = existing;
-        App_ToastF(app, Toast_Info, now_ms, "El archivo ya está abierto.");
+        App_ToastF(app, UI_Toast_Info, now_ms, "El archivo ya está abierto.");
         return true;
     }
 
@@ -1315,7 +1235,7 @@ App_CreateNewDoc(App *app, String8 path, U64 now_ms)
     U32 index = App_AppendDoc(app, &doc);
     app->active_doc = index;
     app->confirm.active = false;
-    App_ToastF(app, Toast_Success, now_ms, "Documento creado.");
+    App_ToastF(app, UI_Toast_Success, now_ms, "Documento creado.");
     return true;
 }
 
@@ -1326,7 +1246,7 @@ App_OpenDocument(App *app, String8 path, U64 now_ms)
     if(existing != APP_NO_DOC)
     {
         app->active_doc = existing;
-        App_ToastF(app, Toast_Info, now_ms, "El archivo ya está abierto.");
+        App_ToastF(app, UI_Toast_Info, now_ms, "El archivo ya está abierto.");
         return true;
     }
 
@@ -1334,7 +1254,7 @@ App_OpenDocument(App *app, String8 path, U64 now_ms)
     DocFileKind kind = App_DetectFileKind(path, &err);
     if(kind == DocFileKind_LegacyJson)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "El archivo es JSON legacy; la importación llega en el hito 8.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "El archivo es JSON legacy; la importación llega en el hito 8.");
         return false;
     }
     if(kind != DocFileKind_Cbor)
@@ -1374,11 +1294,11 @@ App_OpenDocument(App *app, String8 path, U64 now_ms)
     app->confirm.active = false;
     if(had_tail)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "%.*s", (int)warning.len, (char *)warning.data);
+        App_ToastF(app, UI_Toast_Warn, now_ms, "%.*s", (int)warning.len, (char *)warning.data);
     }
     else
     {
-        App_ToastF(app, Toast_Success, now_ms, "Documento abierto.");
+        App_ToastF(app, UI_Toast_Success, now_ms, "Documento abierto.");
     }
     return true;
 }
@@ -1441,7 +1361,7 @@ App_SaveActive(App *app, U64 now_ms)
     Doc *doc = App_ActiveDoc(app);
     if(!doc)
     {
-        App_ToastF(app, Toast_Info, now_ms, "No hay ningún documento activo.");
+        App_ToastF(app, UI_Toast_Info, now_ms, "No hay ningún documento activo.");
         return;
     }
     ErrorStatus err = {};
@@ -1450,7 +1370,7 @@ App_SaveActive(App *app, U64 now_ms)
         App_ToastError(app, "No se pudo guardar el proyecto", &err, now_ms);
         return;
     }
-    App_ToastF(app, Toast_Success, now_ms, "Proyecto guardado.");
+    App_ToastF(app, UI_Toast_Success, now_ms, "Proyecto guardado.");
 }
 
 function void
@@ -1459,7 +1379,7 @@ App_ExportActive(App *app, U64 now_ms)
     Doc *doc = App_ActiveDoc(app);
     if(!doc)
     {
-        App_ToastF(app, Toast_Info, now_ms, "No hay ningún documento activo para exportar.");
+        App_ToastF(app, UI_Toast_Info, now_ms, "No hay ningún documento activo para exportar.");
         return;
     }
 
@@ -1488,7 +1408,7 @@ App_ExportActive(App *app, U64 now_ms)
 
     if(App_PathEqual(out_path, doc->path))
     {
-        App_ToastF(app, Toast_Error, now_ms, "Elegí un archivo distinto al documento abierto.");
+        App_ToastF(app, UI_Toast_Error, now_ms, "Elegí un archivo distinto al documento abierto.");
         return;
     }
 
@@ -1497,7 +1417,7 @@ App_ExportActive(App *app, U64 now_ms)
         App_ToastError(app, "No se pudo exportar el proyecto", &err, now_ms);
         return;
     }
-    App_ToastF(app, Toast_Success, now_ms, "Copia exportada.");
+    App_ToastF(app, UI_Toast_Success, now_ms, "Copia exportada.");
 }
 
 function void
@@ -1551,9 +1471,9 @@ function void
 App_ModalClose(App *app)
 {
     if(!app) return;
-    if(app->modal.kind == Modal_Crop && app->modal.crop.preview_ok)
+    if(app->modal.kind == Modal_Crop && app->modal.crop.image.preview_ok)
     {
-        D3D11_TextureRelease(&app->modal.crop.preview_tex);
+        R_TextureRelease(&app->modal.crop.image.preview_tex);
     }
     Platform_MemZero(&app->modal, sizeof(app->modal));
     if(app->modal_arena.base)
@@ -1599,7 +1519,7 @@ App_InlineRenameKey(void)
 function void
 App_InlineRenameEnd(App *app)
 {
-    if(!app || !app->inline_rename.active) return;
+    if(!app || !app->inline_rename.rename.active) return;
     if(UI_KeyMatch(g_ui.focus_key, App_InlineRenameKey()))
     {
         g_ui.focus_key = UI_KeyZero();
@@ -1619,7 +1539,7 @@ function B8
 App_InlineRenameCommit(App *app, U64 now_ms)
 {
     InlineRenameState *st = &app->inline_rename;
-    if(!st->active) return true;
+    if(!st->rename.active) return true;
 
     U32 doc_index = App_FindDocById(app, st->doc_id);
     if(doc_index == APP_NO_DOC)
@@ -1629,10 +1549,10 @@ App_InlineRenameCommit(App *app, U64 now_ms)
     }
     Doc *doc = &app->docs[doc_index];
 
-    String8 name = Model_Trim(String8Buffer_View(&st->edit.text));
+    String8 name = Model_Trim(String8Buffer_View(&st->rename.edit.text));
     if(name.len == 0)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "El nombre no puede estar vacío.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "El nombre no puede estar vacío.");
         return false;
     }
 
@@ -1692,7 +1612,7 @@ App_InlineRenameCommit(App *app, U64 now_ms)
         Autosave_MarkDirty(&doc->save, now_ms);
         if(toast_text)
         {
-            App_ToastF(app, Toast_Success, now_ms, "%s", toast_text);
+            App_ToastF(app, UI_Toast_Success, now_ms, "%s", toast_text);
         }
     }
     App_InlineRenameEnd(app);
@@ -1704,7 +1624,7 @@ App_BeginInlineRename(App *app, Doc *doc, TreeNodeKind kind, U64 edificio_id, U6
                       U64 croquis_id, U64 now_ms)
 {
     if(!app || !doc) return;
-    if(app->inline_rename.active)
+    if(app->inline_rename.rename.active)
     {
         if(!App_InlineRenameCommit(app, now_ms)) return;
     }
@@ -1746,26 +1666,26 @@ App_BeginInlineRename(App *app, Doc *doc, TreeNodeKind kind, U64 edificio_id, U6
 
     InlineRenameState *st = &app->inline_rename;
     Platform_MemZero(st, sizeof(*st));
-    st->active = true;
+    st->rename.active = true;
     st->doc_id = doc->id;
     st->kind = kind;
     st->edificio_id = edificio_id;
     st->bloque_id = bloque_id;
     st->croquis_id = croquis_id;
-    st->focus_pending = true;
-    UI_TextEditInit(&app->inline_arena, &st->edit, DOC_TEXT_NAME_CAP - 1, initial);
-    st->edit.mark = 0;
-    st->edit.cursor = st->edit.text.len;
-    UI_TextUpdatePreferredColumn(&st->edit);
-    st->edit.blink_t = 0.0f;
+    st->rename.focus_pending = true;
+    UI_TextEditInit(&app->inline_arena, &st->rename.edit, DOC_TEXT_NAME_CAP - 1, initial);
+    st->rename.edit.mark = 0;
+    st->rename.edit.cursor = st->rename.edit.text.len;
+    UI_TextUpdatePreferredColumn(&st->rename.edit);
+    st->rename.edit.blink_t = 0.0f;
 }
 
 function void
 App_InlineRenameAfterBuild(App *app, AppUiAction *action, U64 now_ms, B8 focus_lost)
 {
     InlineRenameState *st = &app->inline_rename;
-    if(!st->active) return;
-    if(!st->built_this_frame)
+    if(!st->rename.active) return;
+    if(!st->rename.built_this_frame)
     {
         App_InlineRenameEnd(app);
         return;
@@ -1773,7 +1693,7 @@ App_InlineRenameAfterBuild(App *app, AppUiAction *action, U64 now_ms, B8 focus_l
 
     B8 enter_event = false;
     B8 esc_event = false;
-    if(st->edit.was_focused)
+    if(st->rename.edit.was_focused)
     {
         for(U32 i = 0; i < g_ui.input.event_count; i += 1)
         {
@@ -1800,7 +1720,7 @@ App_InlineRenameAfterBuild(App *app, AppUiAction *action, U64 now_ms, B8 focus_l
         if(!App_InlineRenameCommit(app, now_ms))
         {
             g_ui.focus_key = App_InlineRenameKey();
-            st->focus_pending = true;
+            st->rename.focus_pending = true;
             *action = {};
             App_RequestFrame();
         }
@@ -1809,7 +1729,7 @@ App_InlineRenameAfterBuild(App *app, AppUiAction *action, U64 now_ms, B8 focus_l
 
     B8 focused_now = (B8)UI_KeyMatch(g_ui.focus_key, App_InlineRenameKey());
     B8 clicked_outside = (g_ui.input.left_pressed || g_ui.input.right_pressed) &&
-                         !st->click_inside;
+                         !st->rename.click_inside;
     if(clicked_outside || !focused_now || focus_lost)
     {
         if(App_InlineRenameCommit(app, now_ms))
@@ -1817,7 +1737,7 @@ App_InlineRenameAfterBuild(App *app, AppUiAction *action, U64 now_ms, B8 focus_l
             return;
         }
         g_ui.focus_key = App_InlineRenameKey();
-        st->focus_pending = true;
+        st->rename.focus_pending = true;
         *action = {};
         if(app->tree_menu.open) App_TreeMenuDismiss(app);
     }
@@ -1887,22 +1807,17 @@ App_OpenImageDialog(App *app, CropPurpose purpose, U64 doc_id, U64 edificio_id, 
     modal->crop.doc_id = doc_id;
     modal->crop.edificio_id = edificio_id;
     modal->crop.bloque_id = bloque_id;
-    modal->crop.image_w = iw;
-    modal->crop.image_h = ih;
     modal->crop.bytes = file.content;
     modal->crop.size = file.size;
     String8 base = App_PathBasename(path);
     App_SetText(modal->crop.name, ArrayCount(modal->crop.name), &modal->crop.name_len, base);
-    modal->crop.sel_x = 0.0f;
-    modal->crop.sel_y = 0.0f;
-    modal->crop.sel_w = (F32)iw;
-    modal->crop.sel_h = (F32)ih;
+    UI_ImageCropState_Init(&modal->crop.image, iw, ih);
 
     R_Texture preview = {};
-    if(D3D11_TextureFromImageMemory(file.content, file.size, false, &preview, &err))
+    if(R_TextureFromImageMemory(file.content, file.size, false, &preview, &err))
     {
-        modal->crop.preview_tex = preview;
-        modal->crop.preview_ok = true;
+        modal->crop.image.preview_tex = preview;
+        modal->crop.image.preview_ok = true;
     }
     else
     {
@@ -1948,12 +1863,13 @@ App_CommitCropModal(App *app, U64 now_ms)
         return;
     }
     Doc *doc = &app->docs[doc_index];
-    RectPx crop = RectPx_RoundAndClamp(crop_state.sel_x, crop_state.sel_y, crop_state.sel_w,
-                                      crop_state.sel_h, (S32)crop_state.image_w,
-                                      (S32)crop_state.image_h);
+    RectPx crop = RectPx_RoundAndClamp(crop_state.image.sel_x, crop_state.image.sel_y,
+                                      crop_state.image.sel_w, crop_state.image.sel_h,
+                                      (S32)crop_state.image.image_w,
+                                      (S32)crop_state.image.image_h);
     if(crop.w < 12 || crop.h < 12)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "El recorte es demasiado pequeño (mínimo 12 x 12 px).");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "El recorte es demasiado pequeño (mínimo 12 x 12 px).");
         return;
     }
 
@@ -1964,13 +1880,13 @@ App_CommitCropModal(App *app, U64 now_ms)
         Bloque *b = Edificio_FindBloque(e, crop_state.bloque_id);
         if(!e || !b)
         {
-            App_ToastF(app, Toast_Warn, now_ms, "El bloque ya no existe.");
+            App_ToastF(app, UI_Toast_Warn, now_ms, "El bloque ya no existe.");
             App_ModalClose(app);
             return;
         }
         U64 asset_id = Model_AllocId(&doc->model);
         Model_AddAsset(&doc->model, asset_id, file_name, crop_state.bytes, crop_state.size,
-                       crop_state.image_w, crop_state.image_h);
+                       crop_state.image.image_w, crop_state.image.image_h);
         String8 name = App_NameFromPath(g_ui.frame_arena, file_name, "Croquis");
         U64 croquis_id = Model_AllocId(&doc->model);
         Croquis *croquis = Bloque_AddCroquis(doc->model.arena, b, croquis_id, name, asset_id, crop);
@@ -1991,12 +1907,12 @@ App_CommitCropModal(App *app, U64 now_ms)
         App_ModalClose(app);
         if(e->planta_count == 1)
         {
-            App_ToastF(app, Toast_Success, now_ms,
+            App_ToastF(app, UI_Toast_Success, now_ms,
                        "Croquis creado. Marcá su ubicación en la planta con Ubicar.");
         }
         else
         {
-            App_ToastF(app, Toast_Success, now_ms,
+            App_ToastF(app, UI_Toast_Success, now_ms,
                        "Croquis creado. Asígnale una planta y marcá su ubicación.");
         }
         return;
@@ -2005,7 +1921,7 @@ App_CommitCropModal(App *app, U64 now_ms)
     Edificio *e = Model_FindEdificio(&doc->model, crop_state.edificio_id);
     if(!e)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "El edificio ya no existe.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "El edificio ya no existe.");
         App_ModalClose(app);
         return;
     }
@@ -2047,7 +1963,7 @@ App_CommitCropModal(App *app, U64 now_ms)
     Autosave_MarkDirty(&doc->save, now_ms);
     Arena_Release(&temp);
     App_ModalClose(app);
-    App_ToastF(app, Toast_Success, now_ms,
+    App_ToastF(app, UI_Toast_Success, now_ms,
                "Planta agregada. Asigná la planta a un croquis y marcá su ubicación.");
 }
 
@@ -2060,19 +1976,19 @@ App_OpenCueEditor(App *app, Doc *doc, U64 now_ms)
     Croquis *c = App_SelectedCroquis(doc, &e, &b);
     if(!c)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "Seleccioná un croquis primero.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "Seleccioná un croquis primero.");
         return;
     }
     Planta *planta = e ? Edificio_FindPlanta(e, c->planta_id) : null;
     if(!planta)
     {
-        App_ToastF(app, Toast_Warn, now_ms,
+        App_ToastF(app, UI_Toast_Warn, now_ms,
                    "Asigná una planta al croquis (o agregá una planta al edificio) antes de ubicarlo.");
         return;
     }
     if(!Model_FindAsset(&doc->model, planta->asset_id))
     {
-        App_ToastF(app, Toast_Warn, now_ms, "La imagen de la planta no está disponible.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "La imagen de la planta no está disponible.");
         return;
     }
 
@@ -2114,7 +2030,7 @@ App_CueAccept(App *app, U64 now_ms)
     Croquis *c = null;
     if(!App_FindCroquisRef(doc, modal->cue.croquis_id, &e, &b, &c))
     {
-        App_ToastF(app, Toast_Warn, now_ms, "El croquis ya no existe.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "El croquis ya no existe.");
         App_ModalClose(app);
         return;
     }
@@ -2123,20 +2039,20 @@ App_CueAccept(App *app, U64 now_ms)
     Asset *asset = planta ? Model_FindAsset(&doc->model, planta->asset_id) : null;
     if(!planta || !asset)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "La planta ya no existe.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "La planta ya no existe.");
         App_ModalClose(app);
         return;
     }
     if(!modal->cue.has_cue)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "Dibujá una banda sobre la planta para guardar la ubicación.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "Dibujá una banda sobre la planta para guardar la ubicación.");
         return;
     }
     RectPx rect = RectPx_RoundAndClamp(modal->cue.cue_x, modal->cue.cue_y, modal->cue.cue_w,
                                       modal->cue.cue_h, (S32)asset->width, (S32)asset->height);
     if(rect.w < 3 || rect.h < 3)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "La banda es demasiado pequeña.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "La banda es demasiado pequeña.");
         return;
     }
     c->planta_id = planta->id;
@@ -2144,7 +2060,7 @@ App_CueAccept(App *app, U64 now_ms)
     c->has_cue = true;
     Autosave_MarkDirty(&doc->save, now_ms);
     App_ModalClose(app);
-    App_ToastF(app, Toast_Success, now_ms, "Ubicación guardada.");
+    App_ToastF(app, UI_Toast_Success, now_ms, "Ubicación guardada.");
 }
 
 function void
@@ -2156,7 +2072,7 @@ App_OpenPlantaEditor(App *app, U64 planta_id, U64 now_ms)
     Planta *p = null;
     if(!App_FindPlantaRef(doc, planta_id, &e, &p))
     {
-        App_ToastF(app, Toast_Warn, now_ms, "La planta ya no existe.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "La planta ya no existe.");
         return;
     }
     App_ModalClose(app);
@@ -2193,13 +2109,13 @@ App_PlantaEditorAccept(App *app, U64 now_ms)
     String8 name = Model_Trim(String8Buffer_View(&modal->planta.name_edit.text));
     if(name.len == 0)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "El nombre de la planta no puede estar vacío.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "El nombre de la planta no puede estar vacío.");
         return;
     }
     ModelStr512_Set(&p->nombre, name, null);
     Autosave_MarkDirty(&doc->save, now_ms);
     App_ModalClose(app);
-    App_ToastF(app, Toast_Success, now_ms, "Planta actualizada.");
+    App_ToastF(app, UI_Toast_Success, now_ms, "Planta actualizada.");
 }
 
 function void
@@ -2217,7 +2133,7 @@ App_PromptAccept(App *app, U64 now_ms)
     String8 text = Model_Trim(String8Buffer_View(&modal->prompt.edit.text));
     if(text.len == 0)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "El nombre no puede estar vacío.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "El nombre no puede estar vacío.");
         modal->prompt.focus_pending = true;
         return;
     }
@@ -2244,7 +2160,7 @@ App_PromptAccept(App *app, U64 now_ms)
         App_ResetView(doc);
         Autosave_MarkDirty(&doc->save, now_ms);
         App_ModalClose(app);
-        App_ToastF(app, Toast_Success, now_ms, "Edificio creado.");
+        App_ToastF(app, UI_Toast_Success, now_ms, "Edificio creado.");
         return;
     }
     if(kind == Prompt_AddBloque)
@@ -2268,7 +2184,7 @@ App_PromptAccept(App *app, U64 now_ms)
         App_ResetView(doc);
         Autosave_MarkDirty(&doc->save, now_ms);
         App_ModalClose(app);
-        App_ToastF(app, Toast_Success, now_ms, "Bloque creado.");
+        App_ToastF(app, UI_Toast_Success, now_ms, "Bloque creado.");
         return;
     }
 
@@ -2279,7 +2195,7 @@ App_PromptAccept(App *app, U64 now_ms)
         {
             ModelStr512_Set(&e->nombre, text, null);
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Success, now_ms, "Edificio renombrado.");
+            App_ToastF(app, UI_Toast_Success, now_ms, "Edificio renombrado.");
         }
     }
     else if(kind == Prompt_RenameBloque)
@@ -2290,7 +2206,7 @@ App_PromptAccept(App *app, U64 now_ms)
         {
             ModelStr512_Set(&b->nombre, text, null);
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Success, now_ms, "Bloque renombrado.");
+            App_ToastF(app, UI_Toast_Success, now_ms, "Bloque renombrado.");
         }
     }
     else if(kind == Prompt_RenameCroquis)
@@ -2302,7 +2218,7 @@ App_PromptAccept(App *app, U64 now_ms)
         {
             ModelStr512_Set(&c->nombre, text, null);
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Success, now_ms, "Croquis renombrado.");
+            App_ToastF(app, UI_Toast_Success, now_ms, "Croquis renombrado.");
         }
     }
     App_ModalClose(app);
@@ -2345,7 +2261,7 @@ App_FinishPolygon(App *app, U64 now_ms)
     DraftPolygon *draft = &doc->ui.drawing;
     if(!c || draft->count < 3)
     {
-        App_ToastF(app, Toast_Warn, now_ms, "Un polígono necesita al menos 3 puntos.");
+        App_ToastF(app, UI_Toast_Warn, now_ms, "Un polígono necesita al menos 3 puntos.");
         App_DraftClear(&doc->ui);
         doc->ui.tool = Tool_Select;
         return;
@@ -2357,7 +2273,7 @@ App_FinishPolygon(App *app, U64 now_ms)
                     !Pieza_PolygonIsValid(draft->points, draft->count);
     if(degenerate)
     {
-        App_ToastF(app, Toast_Warn, now_ms,
+        App_ToastF(app, UI_Toast_Warn, now_ms,
                    "El polígono es demasiado pequeño o está fuera del área de dibujo.");
         App_DraftClear(&doc->ui);
         doc->ui.tool = Tool_Select;
@@ -2369,7 +2285,7 @@ App_FinishPolygon(App *app, U64 now_ms)
     App_DraftClear(&doc->ui);
     doc->ui.tool = Tool_Select;
     Autosave_MarkDirty(&doc->save, now_ms);
-    App_ToastF(app, Toast_Success, now_ms, "Pieza creada. Completá su ficha en el inspector.");
+    App_ToastF(app, UI_Toast_Success, now_ms, "Pieza creada. Completá su ficha en el inspector.");
 }
 
 function void
@@ -2402,7 +2318,7 @@ App_SavePiezaAction(App *app, U64 now_ms)
             String8Buffer_PushV(g_ui.frame_arena, &buf,
                                 "Completá Núm. de generador con dígitos (0-9).");
         app->inspector.focus_request = missing_est ? InspField_Estimacion : InspField_Generador;
-        App_ToastF(app, Toast_Warn, now_ms, "%.*s", (int)buf.len, (char *)buf.data);
+        App_ToastF(app, UI_Toast_Warn, now_ms, "%.*s", (int)buf.len, (char *)buf.data);
         return;
     }
 
@@ -2430,7 +2346,7 @@ App_SavePiezaAction(App *app, U64 now_ms)
                             S("Guardar igualmente"), S("Revisar"), now_ms);
         return;
     }
-    App_ToastF(app, Toast_Success, now_ms, "Ficha guardada.");
+    App_ToastF(app, UI_Toast_Success, now_ms, "Ficha guardada.");
 }
 
 function void
@@ -2488,7 +2404,7 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
             App_EnsureSelection(doc);
             App_ResetView(doc);
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Info, now_ms, "Edificio eliminado.");
+            App_ToastF(app, UI_Toast_Info, now_ms, "Edificio eliminado.");
         }
     }
     else if(confirm_action == Confirm_DeleteBloque)
@@ -2500,7 +2416,7 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
             App_EnsureSelection(doc);
             App_ResetView(doc);
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Info, now_ms, "Bloque eliminado.");
+            App_ToastF(app, UI_Toast_Info, now_ms, "Bloque eliminado.");
         }
     }
     else if(confirm_action == Confirm_DeleteCroquis)
@@ -2516,7 +2432,7 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
             App_EnsureSelection(doc);
             App_ResetView(doc);
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Info, now_ms, "Croquis eliminado.");
+            App_ToastF(app, UI_Toast_Info, now_ms, "Croquis eliminado.");
         }
     }
     else if(confirm_action == Confirm_DeletePieza)
@@ -2530,7 +2446,7 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
             Croquis_RemovePieza(c, target_id2);
             if(doc->ui.sel_pieza == target_id2) doc->ui.sel_pieza = 0;
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Info, now_ms, "Pieza eliminada.");
+            App_ToastF(app, UI_Toast_Info, now_ms, "Pieza eliminada.");
         }
     }
     else if(confirm_action == Confirm_DeletePlanta)
@@ -2563,7 +2479,7 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
                 }
             }
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Info, now_ms, "Planta eliminada.");
+            App_ToastF(app, UI_Toast_Info, now_ms, "Planta eliminada.");
         }
     }
     else if(confirm_action == Confirm_RemoveCue)
@@ -2576,7 +2492,7 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
             c->has_cue = false;
             c->cue = RectPx{};
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Info, now_ms, "Ubicación quitada.");
+            App_ToastF(app, UI_Toast_Info, now_ms, "Ubicación quitada.");
         }
     }
     else if(confirm_action == Confirm_SavePiezaOptional)
@@ -2590,7 +2506,7 @@ App_ApplyConfirmAccept(App *app, U64 now_ms)
             Pieza_TrimFields(p);
             App_SyncInspectorEditsFromPieza(app, p);
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Success, now_ms, "Ficha guardada.");
+            App_ToastF(app, UI_Toast_Success, now_ms, "Ficha guardada.");
         }
     }
 }
@@ -2603,16 +2519,9 @@ App_ZoomActive(Doc *doc, F32 factor)
     F32 w = Rng2F32_Width(rect);
     F32 h = Rng2F32_Height(rect);
     if(w <= 0.0f || h <= 0.0f) return;
-    F32 old_scale = doc->ui.view.scale;
-    if(old_scale <= 0.0001f) old_scale = 1.0f;
-    F32 next = Clamp(0.05f, old_scale * factor, 8.0f);
-    F32 cx = w * 0.5f;
-    F32 cy = h * 0.5f;
-    F32 img_x = (cx - doc->ui.view.x) / old_scale;
-    F32 img_y = (cy - doc->ui.view.y) / old_scale;
-    doc->ui.view.scale = next;
-    doc->ui.view.x = cx - img_x * next;
-    doc->ui.view.y = cy - img_y * next;
+    UI_View2D_ZoomAt(&doc->ui.view, rect,
+                     V2(rect.p0.x + w * 0.5f, rect.p0.y + h * 0.5f),
+                     factor, 0.05f, 8.0f);
 }
 
 function B8
@@ -2889,7 +2798,7 @@ App_ApplyAction(App *app, AppUiAction *action, U64 now_ms)
             Croquis *c = App_SelectedCroquis(doc, &e, &b);
             if(tool == Tool_Polygon && !c)
             {
-                App_ToastF(app, Toast_Warn, now_ms, "Seleccioná o subí un croquis antes de dibujar.");
+                App_ToastF(app, UI_Toast_Warn, now_ms, "Seleccioná o subí un croquis antes de dibujar.");
                 break;
             }
             doc->ui.tool = tool;
@@ -2949,7 +2858,7 @@ App_ApplyAction(App *app, AppUiAction *action, U64 now_ms)
             c->has_cue = false;
             c->cue = RectPx{};
             Autosave_MarkDirty(&doc->save, now_ms);
-            App_ToastF(app, Toast_Info, now_ms,
+            App_ToastF(app, UI_Toast_Info, now_ms,
                        new_planta ? "Planta asignada. Marcá la ubicación con Ubicar."
                                   : "Planta quitada del croquis.");
         } break;
@@ -3065,12 +2974,12 @@ App_ApplyAction(App *app, AppUiAction *action, U64 now_ms)
 
         case AppAction_ShowRepetidas:
         {
-            App_ToastF(app, Toast_Info, now_ms, "Las piezas repetidas se implementan en el hito 9.");
+            App_ToastF(app, UI_Toast_Info, now_ms, "Las piezas repetidas se implementan en el hito 9.");
         } break;
 
         case AppAction_ShowExample:
         {
-            App_ToastF(app, Toast_Info, now_ms, "El documento Ejemplo se implementa en el hito 9.");
+            App_ToastF(app, UI_Toast_Info, now_ms, "El documento Ejemplo se implementa en el hito 9.");
         } break;
 
         default: break;
@@ -3262,7 +3171,7 @@ App_Build(U64 now_ms, B8 focus_lost)
 {
     App *app = &g_capp;
     app->now_ms = now_ms;
-    ToastQueue_Prune(&app->toasts, now_ms);
+    UI_ToastQueue_Prune(&app->toasts, now_ms);
 
     if(app->tree_menu.open)
     {
@@ -3275,7 +3184,7 @@ App_Build(U64 now_ms, B8 focus_lost)
         }
     }
 
-    if(app->inline_rename.active &&
+    if(app->inline_rename.rename.active &&
        (app->confirm.active || app->modal.kind != Modal_None))
     {
         App_InlineRenameCancel(app);
@@ -3294,7 +3203,7 @@ App_Build(U64 now_ms, B8 focus_lost)
 
     B8 blocked = app->confirm.active || (app->modal.kind != Modal_None);
     AppUiAction pre_action = {};
-    if(!blocked && !g_ui.popup_open && !app->inline_rename.active)
+    if(!blocked && !g_ui.popup_open && !app->inline_rename.rename.active)
     {
         App_HandleHotkeys(app, &pre_action);
         if(pre_action.kind != AppAction_None)
@@ -3303,10 +3212,10 @@ App_Build(U64 now_ms, B8 focus_lost)
         }
     }
 
-    if(app->inline_rename.active)
+    if(app->inline_rename.rename.active)
     {
-        app->inline_rename.click_inside = false;
-        app->inline_rename.built_this_frame = false;
+        app->inline_rename.rename.click_inside = false;
+        app->inline_rename.rename.built_this_frame = false;
     }
 
     B8 enter_pressed = false;

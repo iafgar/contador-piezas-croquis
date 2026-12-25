@@ -415,6 +415,116 @@ Rng2F32_Intersect(Rng2F32 a, Rng2F32 b)
     return r;
 }
 
+// Integer pixel rectangles (image crops, bands, icons).
+typedef struct RectPx
+{
+    S32 x, y, w, h;
+} RectPx;
+
+function RectPx
+RectPx_Make(S32 x, S32 y, S32 w, S32 h)
+{
+    RectPx r = {x, y, w, h};
+    return r;
+}
+
+function B8
+RectPx_IsEmpty(RectPx r)
+{
+    return r.w <= 0 || r.h <= 0;
+}
+
+function RectPx
+RectPx_Clamp(RectPx r, S32 bounds_w, S32 bounds_h)
+{
+    S64 bw = bounds_w > 0 ? (S64)bounds_w : 0;
+    S64 bh = bounds_h > 0 ? (S64)bounds_h : 0;
+    S64 x0 = (S64)r.x;
+    S64 y0 = (S64)r.y;
+    S64 x1 = (S64)r.x + (S64)r.w;
+    S64 y1 = (S64)r.y + (S64)r.h;
+    if(x1 < x0)
+    {
+        S64 t = x0;
+        x0 = x1;
+        x1 = t;
+    }
+    if(y1 < y0)
+    {
+        S64 t = y0;
+        y0 = y1;
+        y1 = t;
+    }
+    if(x0 < 0) x0 = 0;
+    if(x0 > bw) x0 = bw;
+    if(y0 < 0) y0 = 0;
+    if(y0 > bh) y0 = bh;
+    if(x1 < 0) x1 = 0;
+    if(x1 > bw) x1 = bw;
+    if(y1 < 0) y1 = 0;
+    if(y1 > bh) y1 = bh;
+    if(x1 < x0) x1 = x0;
+    if(y1 < y0) y1 = y0;
+    RectPx out = {};
+    out.x = (S32)x0;
+    out.y = (S32)y0;
+    out.w = (S32)(x1 - x0);
+    out.h = (S32)(y1 - y0);
+    return out;
+}
+
+function RectPx
+RectPx_RoundAndClamp(F64 x, F64 y, F64 w, F64 h, S32 bounds_w, S32 bounds_h)
+{
+    F64 rx = (x != x) ? 0.0 : x;
+    F64 ry = (y != y) ? 0.0 : y;
+    F64 rw = (w != w) ? 0.0 : w;
+    F64 rh = (h != h) ? 0.0 : h;
+    if(rx >= 9.0e18) rx = 9.0e18;
+    if(rx <= -9.0e18) rx = -9.0e18;
+    if(ry >= 9.0e18) ry = 9.0e18;
+    if(ry <= -9.0e18) ry = -9.0e18;
+    if(rw >= 9.0e18) rw = 9.0e18;
+    if(rw <= -9.0e18) rw = -9.0e18;
+    if(rh >= 9.0e18) rh = 9.0e18;
+    if(rh <= -9.0e18) rh = -9.0e18;
+    S64 x0 = (S64)(rx >= 0.0 ? rx + 0.5 : rx - 0.5);
+    S64 y0 = (S64)(ry >= 0.0 ? ry + 0.5 : ry - 0.5);
+    S64 sw = (S64)(rw >= 0.0 ? rw + 0.5 : rw - 0.5);
+    S64 sh = (S64)(rh >= 0.0 ? rh + 0.5 : rh - 0.5);
+    if(sw < 0)
+    {
+        x0 += sw;
+        sw = -sw;
+    }
+    if(sh < 0)
+    {
+        y0 += sh;
+        sh = -sh;
+    }
+    RectPx r = {0, 0, 0, 0};
+    // Reuse the same clamp rules; coordinates are already rounded.
+    S64 bw = bounds_w > 0 ? (S64)bounds_w : 0;
+    S64 bh = bounds_h > 0 ? (S64)bounds_h : 0;
+    S64 x1 = x0 + sw;
+    S64 y1 = y0 + sh;
+    if(x0 < 0) x0 = 0;
+    if(x0 > bw) x0 = bw;
+    if(y0 < 0) y0 = 0;
+    if(y0 > bh) y0 = bh;
+    if(x1 < 0) x1 = 0;
+    if(x1 > bw) x1 = bw;
+    if(y1 < 0) y1 = 0;
+    if(y1 > bh) y1 = bh;
+    if(x1 < x0) x1 = x0;
+    if(y1 < y0) y1 = y0;
+    r.x = (S32)x0;
+    r.y = (S32)y0;
+    r.w = (S32)(x1 - x0);
+    r.h = (S32)(y1 - y0);
+    return r;
+}
+
 
 //
 //
@@ -2126,6 +2236,7 @@ typedef enum ErrorFacility
     ErrorFacility_Text,
     ErrorFacility_D3D11,
     ErrorFacility_UI,
+    ErrorFacility_Image,
     ErrorFacility_App,
 } ErrorFacility;
 
@@ -2149,6 +2260,10 @@ global_var const ErrorCode ErrorCode_Text_InvalidUtf8 = ErrorCode_Make(ErrorFaci
 global_var const ErrorCode ErrorCode_Text_InvalidUtf16 = ErrorCode_Make(ErrorFacility_Text, 2);
 global_var const ErrorCode ErrorCode_Text_UnknownEncoding = ErrorCode_Make(ErrorFacility_Text, 3);
 global_var const ErrorCode ErrorCode_Text_AmbiguousEncoding = ErrorCode_Make(ErrorFacility_Text, 4);
+
+global_var const ErrorCode ErrorCode_Image_Decode = ErrorCode_Make(ErrorFacility_Image, 1);
+global_var const ErrorCode ErrorCode_Image_Encode = ErrorCode_Make(ErrorFacility_Image, 2);
+global_var const ErrorCode ErrorCode_Image_Invalid = ErrorCode_Make(ErrorFacility_Image, 3);
 
 global_var const ErrorCode ErrorCode_D3D11_CreateDevice = ErrorCode_Make(ErrorFacility_D3D11, 1);
 global_var const ErrorCode ErrorCode_D3D11_CreateSwapChain = ErrorCode_Make(ErrorFacility_D3D11, 2);

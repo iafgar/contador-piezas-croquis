@@ -19,11 +19,6 @@ typedef struct FixStr512
     char data[DOC_TEXT_NAME_CAP];
 } FixStr512;
 
-typedef struct RectPx
-{
-    S32 x, y, w, h;
-} RectPx;
-
 typedef struct Asset
 {
     U64 id;
@@ -549,109 +544,6 @@ Model_PruneUnreferencedAssets(DocModel *model)
     return removed;
 }
 
-//
-// Geometry
-//
-
-function RectPx
-RectPx_Make(S32 x, S32 y, S32 w, S32 h)
-{
-    RectPx r = {x, y, w, h};
-    return r;
-}
-
-function B8
-RectPx_IsEmpty(RectPx r)
-{
-    return r.w <= 0 || r.h <= 0;
-}
-
-function S64
-Model_ClampS64(S64 v, S64 lo, S64 hi)
-{
-    if(v < lo) return lo;
-    if(v > hi) return hi;
-    return v;
-}
-
-function RectPx
-RectPx_Clamp(RectPx r, S32 bounds_w, S32 bounds_h)
-{
-    S64 bw = bounds_w > 0 ? (S64)bounds_w : 0;
-    S64 bh = bounds_h > 0 ? (S64)bounds_h : 0;
-    S64 x0 = (S64)r.x;
-    S64 y0 = (S64)r.y;
-    S64 x1 = (S64)r.x + (S64)r.w;
-    S64 y1 = (S64)r.y + (S64)r.h;
-    if(x1 < x0)
-    {
-        S64 t = x0;
-        x0 = x1;
-        x1 = t;
-    }
-    if(y1 < y0)
-    {
-        S64 t = y0;
-        y0 = y1;
-        y1 = t;
-    }
-    x0 = Model_ClampS64(x0, 0, bw);
-    y0 = Model_ClampS64(y0, 0, bh);
-    x1 = Model_ClampS64(x1, 0, bw);
-    y1 = Model_ClampS64(y1, 0, bh);
-    if(x1 < x0) x1 = x0;
-    if(y1 < y0) y1 = y0;
-    RectPx out = {};
-    out.x = (S32)x0;
-    out.y = (S32)y0;
-    out.w = (S32)(x1 - x0);
-    out.h = (S32)(y1 - y0);
-    return out;
-}
-
-function S64
-Model_RoundS64(F64 v)
-{
-    if(v != v) return 0;
-    if(v >= 9.0e18) return 9000000000000000000ll;
-    if(v <= -9.0e18) return -9000000000000000000ll;
-    return (S64)(v >= 0.0 ? v + 0.5 : v - 0.5);
-}
-
-function RectPx
-RectPx_RoundAndClamp(F64 x, F64 y, F64 w, F64 h, S32 bounds_w, S32 bounds_h)
-{
-    S64 bw = bounds_w > 0 ? (S64)bounds_w : 0;
-    S64 bh = bounds_h > 0 ? (S64)bounds_h : 0;
-    S64 x0 = Model_RoundS64(x);
-    S64 y0 = Model_RoundS64(y);
-    S64 rw = Model_RoundS64(w);
-    S64 rh = Model_RoundS64(h);
-    if(rw < 0)
-    {
-        x0 += rw;
-        rw = -rw;
-    }
-    if(rh < 0)
-    {
-        y0 += rh;
-        rh = -rh;
-    }
-    S64 x1 = x0 + rw;
-    S64 y1 = y0 + rh;
-    x0 = Model_ClampS64(x0, 0, bw);
-    y0 = Model_ClampS64(y0, 0, bh);
-    x1 = Model_ClampS64(x1, 0, bw);
-    y1 = Model_ClampS64(y1, 0, bh);
-    if(x1 < x0) x1 = x0;
-    if(y1 < y0) y1 = y0;
-    RectPx out = {};
-    out.x = (S32)x0;
-    out.y = (S32)y0;
-    out.w = (S32)(x1 - x0);
-    out.h = (S32)(y1 - y0);
-    return out;
-}
 
 typedef struct PiezaBBox
 {

@@ -458,109 +458,23 @@ UiShell_Body(App *app, AppUiAction *action)
 }
 
 function void
-UiShell_Toasts(App *app, U64 now_ms)
-{
-    (void)now_ms;
-    if(app->toasts.count == 0) return;
-
-    UI_SetNextFlags(UI_BoxFlag_Floating | UI_BoxFlag_PointerPassthrough);
-    UI_SetNextAttachViewport(UI_Anchor_BottomCenter, UI_Anchor_BottomCenter, V2(0.0f, -18.0f));
-    UI_SetNextLayoutKind(UI_Layout_Column);
-    UI_SetNextAlign(Axis2_X, UI_Align_Center);
-    UI_SetNextGap(6.0f);
-    UI_SetNextPad(0.0f);
-    UI_Box *stack = UI_BoxMake(0, S("###toast_stack"));
-    UI_Parent(stack)
-    {
-        for(U32 i = 0; i < app->toasts.count; i += 1)
-        {
-            Toast *toast = &app->toasts.items[i];
-            Vec4F32 accent = Theme_Accent;
-            switch(toast->kind)
-            {
-                case Toast_Success: accent = Theme_Ok; break;
-                case Toast_Warn: accent = Theme_Amber; break;
-                case Toast_Error: accent = Theme_Danger; break;
-                default: break;
-            }
-
-            UI_SetNextFlags(UI_BoxFlag_PointerPassthrough);
-            UI_SetNextPadding(UI_InsetsMake(14.0f, 9.0f, 14.0f, 9.0f));
-            UI_SetNextBg(Theme_Panel2);
-            UI_SetNextBorderColor(accent);
-            UI_SetNextTextColor(Theme_Text);
-            UI_TextSize(13.0f)
-            {
-                String8 label = String8_Format(g_ui.frame_arena, "%.*s###toast_%llu_%u",
-                                               (int)toast->text_len, toast->text,
-                                               (unsigned long long)toast->created_ms, i);
-                UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                           UI_BoxFlag_DrawText | UI_BoxFlag_TextCenter | UI_BoxFlag_Clip,
-                           label);
-            }
-        }
-    }
-}
-
-function void
 UiShell_Confirm(App *app, AppUiAction *action)
 {
     // Ignore any action captured behind the modal this frame.
     *action = {};
-
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPad(0.0f);
-    UI_SetNextLayoutKind(UI_Layout_Overlay);
-    UI_SetNextAlign(Axis2_X, UI_Align_Center);
-    UI_SetNextAlign(Axis2_Y, UI_Align_Center);
-    UI_SetNextBg(Theme_Alpha(Theme_Bg, 0.72f));
-
-    UI_Box *dim = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_Clickable, S("###confirm_dim"));
-    UI_Parent(dim)
+    UI_ModalResult result = UI_ConfirmDialog(
+        UI_KeyFromCString("###confirm_modal"),
+        App_TextView(app->confirm.title, app->confirm.title_len),
+        App_TextView(app->confirm.message, app->confirm.message_len),
+        App_TextView(app->confirm.confirm_label, app->confirm.confirm_len),
+        App_TextView(app->confirm.cancel_label, app->confirm.cancel_len));
+    if(result == UI_ModalResult_Accept)
     {
-        UI_SetNextSelfAlign(Axis2_X, UI_Align_Center);
-        UI_SetNextSelfAlign(Axis2_Y, UI_Align_Center);
-        UI_SetNextPrefSize(Axis2_X, UI_Px(680.0f, 1.0f));
-        UI_SetNextPad(UI_Em(1.3f));
-        UI_SetNextGap(UI_Em(0.7f));
-        UI_SetNextLayoutKind(UI_Layout_Column);
-        UI_SetNextBg(Theme_Panel2);
-        UI_SetNextBorderColor(Theme_Line);
-
-        UI_Box *panel = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
-                                   S("###confirm_panel"));
-        UI_Parent(panel)
-        {
-            Ui_HeaderText(App_TextView(app->confirm.title, app->confirm.title_len), Theme_Text, 19.0f);
-            Ui_HintText(App_TextView(app->confirm.message, app->confirm.message_len));
-
-            UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-            UI_SetNextLayoutKind(UI_Layout_Row);
-            UI_SetNextGap(8.0f);
-            UI_SetNextPad(0.0f);
-            UI_Box *buttons = UI_BoxMake(0, S("###confirm_buttons"));
-            UI_Parent(buttons)
-            {
-                UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-                UI_SetNextPrefSize(Axis2_Y, UI_Px(1.0f, 0.0f));
-                UI_SetNextPad(0.0f);
-                UI_BoxMake(0, S("###confirm_buttons_fill"));
-
-                if(UI_SigClicked(Theme_ButtonNeutral(
-                        String8_Format(g_ui.frame_arena, "%.*s##confirm_cancel",
-                                       (int)app->confirm.cancel_len, app->confirm.cancel_label), false)))
-                {
-                    action->kind = AppAction_ConfirmCancel;
-                }
-                if(UI_SigClicked(Theme_ButtonDanger(
-                        String8_Format(g_ui.frame_arena, "%.*s##confirm_accept",
-                                       (int)app->confirm.confirm_len, app->confirm.confirm_label), false)))
-                {
-                    action->kind = AppAction_ConfirmAccept;
-                }
-            }
-        }
+        action->kind = AppAction_ConfirmAccept;
+    }
+    else if(result == UI_ModalResult_Cancel)
+    {
+        action->kind = AppAction_ConfirmCancel;
     }
 }
 
@@ -604,7 +518,7 @@ UI_ShellBuild(App *app, U64 now_ms, AppUiAction *action)
         }
 
         // Toasts are built last so they stay readable above the modal dim layer.
-        UiShell_Toasts(app, now_ms);
+        UI_ToastQueue_Draw(&app->toasts, now_ms);
     }
 
     if(app->tree_menu.open && !app->confirm.active && app->modal.kind == Modal_None)

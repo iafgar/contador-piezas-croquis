@@ -167,7 +167,9 @@ Notas:
 
 ### `R_Texture` y ciclo de vida
 
-- `R_Texture { void *srv; void *sampler; U32 width, height; }`. Los crea/libera la app:
+- `R_Texture { void *srv; void *sampler; U32 width, height; }`. La app usa el borde
+  agnóstico `R_TextureFromPixels`, `R_TextureFromImageMemory` y `R_TextureRelease`
+  (declarados en `render2d.h`), implementados sobre el backend en `main.cpp`:
   - `D3D11_TextureFromPixels(pixels, width, height, nearest, &out, &err)`: crea textura
     RGBA8, SRV y sampler (point si `nearest`, linear si no; address CLAMP).
   - `D3D11_TextureLoadImage(path, nearest, &out, &err)`: carga imagen (PNG vía

@@ -2,8 +2,8 @@
 
 // Dark theme tokens and small reusable styled controls (PLAN.md §8.4).
 
-#include "../big-dog-fw/base.h"
-#include "../big-dog-fw/ui.h"
+#include "base.h"
+#include "ui.h"
 
 global_var const Vec4F32 Theme_Bg     = {0.027451f, 0.047059f, 0.086275f, 1.0f}; // #070c16
 global_var const Vec4F32 Theme_Panel  = {0.043137f, 0.070588f, 0.125490f, 1.0f}; // #0b1220
@@ -61,9 +61,22 @@ Theme_ButtonGhost(String8 label, B8 disabled)
 }
 
 function UI_Key
-Ui_Key(const char *name)
+UI_KeyFromCString(const char *name)
 {
     return UI_KeyFromString(UI_KeyZero(), String8_FromCString(name));
+}
+
+// Framed image box (white page behind transparent images, border, contain fit).
+function UI_Signal
+UI_ImagePanel(R_Texture *tex, Rng2F32 uv, UI_Size width, UI_Size height)
+{
+    UI_SetNextPrefSize(Axis2_X, width);
+    UI_SetNextPrefSize(Axis2_Y, height);
+    UI_SetNextFlags(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_DrawImage);
+    UI_SetNextBg(Theme_Page);
+    UI_SetNextBorderColor(Theme_Line);
+    if(!tex) return UI_Signal{};
+    return UI_ImageBox(tex, uv, UI_ImageFit_Contain);
 }
 
 function UI_Signal

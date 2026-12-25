@@ -578,5 +578,32 @@ Secciones del archivo, en orden:
 26. Table / data grid.
 27. Scoped style macros.
 
+## 13. Módulos de UI sobre `ui.h`
+
+Headers incluidos desde `main.cpp` después de `ui.h` (todos agnósticos de la app):
+
+- `ui_theme.h`: paleta oscura (`Theme_*`), `Theme_Alpha`, botones y botones chicos
+  (`Theme_Button*`, `Ui_SmallButton*`), `Ui_HeaderText`/`Ui_SectionLabel`, `Ui_HintText`,
+  `Ui_WrappedText`, `Ui_AlertBox`, `UI_ImagePanel`, `UI_KeyFromCString`.
+- `ui_view2d.h`: `UI_View2D` (cámara scale/offset + `ready`), fit con padding,
+  transformaciones pantalla↔local, zoom anclado, `UI_RectContain` y bandas/etiquetas de
+  overlay sobre imágenes (`UI_PushImageBand`, `UI_PushImageBandLabel`).
+- `ui_modal.h`: `UI_ModalOpt`, `UI_ModalBegin`/`UI_ModalEnd` (scrim + panel centrado
+  con ancho clamp), `UI_ConfirmDialog`, `UI_TextPromptDialog`, resultado
+  `UI_ModalResult`. El contenido de modales de dominio queda en la app.
+- `ui_image_crop.h`: `UI_ImageCropState` + `UI_ImageCropModal` (recorte rectangular de
+  una imagen con arrastre, clamp/redondeo, imagen completa, aceptar/cancelar). El
+  llamador posee bytes, textura de preview, validación y commit.
+- `ui_toast.h`: `UI_ToastKind`, `UI_ToastQueue`, push/prune con duración por tipo y
+  `UI_ToastQueue_Draw` (stack flotante abajo-centro, no captura puntero).
+- `ui_tree.h`: `UI_TreeRow`, `UI_TreeRowDraw`, `UI_TreeAddRow`, `UI_TreeChildrenBegin`
+  y `UI_TreeRename`/`UI_TreeRenameRow` para renombrado inline. El modelo, expansión,
+  selección y menús contextuales quedan en la app.
+
+`image.h` (junto a `base.h`) provee `Image_InfoFromMemory`, `Image_DecodeMemory`,
+`Image_CropRGBA` y `Image_EncodePNG` sobre `stb_image`/`stb_image_write`; requiere que el
+TU haya incluido stb antes. Las dimensiones de assets, thumbnails y recortes de dominio
+siguen en la app.
+
 Ver también: [`BASE.md`](BASE.md) (tipos, arenas, strings, errores) y
 [`RENDERER.md`](RENDERER.md) (`R_DrawList`, primitivas y fuentes).

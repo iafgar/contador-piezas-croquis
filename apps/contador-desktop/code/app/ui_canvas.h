@@ -6,40 +6,6 @@
 
 global_var U64 g_ui_canvas_doc_id = 0;
 
-function void
-UiCanvas_Fit(Rng2F32 rect, const Croquis *croquis, View2D *view)
-{
-    if(!croquis || !view) return;
-    F32 w = Rng2F32_Width(rect);
-    F32 h = Rng2F32_Height(rect);
-    if(w <= 1.0f || h <= 1.0f) return;
-    F32 cw = (F32)MaxS32(1, croquis->crop.w);
-    F32 ch = (F32)MaxS32(1, croquis->crop.h);
-    F32 padding = 56.0f;
-    F32 scale = Min((w - padding * 2.0f) / cw, (h - padding * 2.0f) / ch);
-    scale = Clamp(0.02f, scale, 8.0f);
-    if(scale < 0.05f) scale = 0.05f;
-    view->scale = scale;
-    view->x = (w - cw * scale) * 0.5f;
-    view->y = (h - ch * scale) * 0.5f;
-    view->ready = true;
-}
-
-function Vec2F32
-UiCanvas_ToScreen(Rng2F32 rect, View2D view, Vec2F32 local)
-{
-    return V2(rect.p0.x + view.x + local.x * view.scale,
-              rect.p0.y + view.y + local.y * view.scale);
-}
-
-function Vec2F32
-UiCanvas_ToLocal(Rng2F32 rect, View2D view, Vec2F32 screen)
-{
-    F32 scale = view.scale > 0.0001f ? view.scale : 1.0f;
-    return V2((screen.x - rect.p0.x - view.x) / scale,
-              (screen.y - rect.p0.y - view.y) / scale);
-}
-
 function Vec2F32
 UiCanvas_ClampLocal(Vec2F32 p, const Croquis *croquis)
 {
@@ -84,7 +50,7 @@ UiCanvas_DrawKeyLabel(R_DrawList *dl, F32 cx, F32 cy, String8 text, B8 complete)
 
 function void
 UiCanvas_DrawPiece(R_DrawList *dl, const Croquis *croquis, const Pieza *pieza, Rng2F32 rect,
-                   View2D view, B8 selected)
+                   UI_View2D view, B8 selected)
 {
     if(!croquis || !pieza || pieza->polygon_count < 2 || !pieza->polygon) return;
     B8 complete = Pieza_HasRequired(pieza);
@@ -106,15 +72,15 @@ UiCanvas_DrawPiece(R_DrawList *dl, const Croquis *croquis, const Pieza *pieza, R
         Vec2F32 pts[R_POLYGON_MAX_POINTS];
         for(U32 i = 0; i < pieza->polygon_count; i += 1)
         {
-            pts[i] = UiCanvas_ToScreen(rect, view, pieza->polygon[i]);
+            pts[i] = UI_View2D_ToScreen(rect, view, pieza->polygon[i]);
         }
         R_PushPolygonFill(dl, pts, pieza->polygon_count, fill);
     }
 
     for(U32 i = 0; i < pieza->polygon_count; i += 1)
     {
-        Vec2F32 a = UiCanvas_ToScreen(rect, view, pieza->polygon[i]);
-        Vec2F32 b = UiCanvas_ToScreen(rect, view, pieza->polygon[(i + 1) % pieza->polygon_count]);
+        Vec2F32 a = UI_View2D_ToScreen(rect, view, pieza->polygon[i]);
+        Vec2F32 b = UI_View2D_ToScreen(rect, view, pieza->polygon[(i + 1) % pieza->polygon_count]);
         R_PushLine(dl, a, b, thickness, border);
     }
 
@@ -122,7 +88,7 @@ UiCanvas_DrawPiece(R_DrawList *dl, const Croquis *croquis, const Pieza *pieza, R
     {
         for(U32 i = 0; i < pieza->polygon_count; i += 1)
         {
-            Vec2F32 p = UiCanvas_ToScreen(rect, view, pieza->polygon[i]);
+            Vec2F32 p = UI_View2D_ToScreen(rect, view, pieza->polygon[i]);
             F32 s = 9.0f;
             Rng2F32 handle = Rng2F32_FromXYWH(Floor(p.x) - s * 0.5f, Floor(p.y) - s * 0.5f, s, s);
             R_PushRect(dl, Rng2F32_FromXYWH(handle.p0.x - 1.0f, handle.p0.y - 1.0f, s + 2.0f, s + 2.0f),
@@ -135,7 +101,7 @@ UiCanvas_DrawPiece(R_DrawList *dl, const Croquis *croquis, const Pieza *pieza, R
     if(clave.len > 0 && view.scale > 0.32f)
     {
         Vec2F32 c = Pieza_Centroid(pieza);
-        Vec2F32 screen = UiCanvas_ToScreen(rect, view, c);
+        Vec2F32 screen = UI_View2D_ToScreen(rect, view, c);
         UiCanvas_DrawKeyLabel(dl, screen.x, screen.y, clave, complete);
     }
 }
@@ -156,7 +122,7 @@ UiCanvas_Draw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *use
     Bloque *b = null;
     Croquis *croquis = App_SelectedCroquis(doc, &e, &b);
     if(!croquis) return;
-    View2D view = doc->ui.view;
+    UI_View2D view = doc->ui.view;
     if(!view.ready || view.scale <= 0.0001f) return;
 
     F32 cw = (F32)MaxS32(1, croquis->crop.w);
@@ -209,17 +175,17 @@ UiCanvas_Draw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *use
         Vec2F32 prev = {};
         for(U32 i = 0; i < draft->count; i += 1)
         {
-            Vec2F32 p = UiCanvas_ToScreen(rect, view, draft->points[i]);
+            Vec2F32 p = UI_View2D_ToScreen(rect, view, draft->points[i]);
             if(i > 0) R_PushLine(dl, prev, p, 2.0f, draft_color);
             prev = p;
         }
         if(doc->ui.drawing_has_pointer)
         {
-            Vec2F32 pointer = UiCanvas_ToScreen(rect, view, doc->ui.drawing_pointer);
+            Vec2F32 pointer = UI_View2D_ToScreen(rect, view, doc->ui.drawing_pointer);
             R_PushLine(dl, prev, pointer, 2.0f, Theme_Alpha(draft_color, 0.85f));
             if(draft->count >= 2)
             {
-                Vec2F32 first = UiCanvas_ToScreen(rect, view, draft->points[0]);
+                Vec2F32 first = UI_View2D_ToScreen(rect, view, draft->points[0]);
                 R_PushLine(dl, pointer, first, 1.0f, Theme_Alpha(draft_color, 0.45f));
             }
             Rng2F32 ph = Rng2F32_FromXYWH(pointer.x - 4.0f, pointer.y - 4.0f, 8.0f, 8.0f);
@@ -229,7 +195,7 @@ UiCanvas_Draw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *use
         }
         for(U32 i = 0; i < draft->count; i += 1)
         {
-            Vec2F32 p = UiCanvas_ToScreen(rect, view, draft->points[i]);
+            Vec2F32 p = UI_View2D_ToScreen(rect, view, draft->points[i]);
             Rng2F32 h = Rng2F32_FromXYWH(Floor(p.x) - 4.0f, Floor(p.y) - 4.0f, 8.0f, 8.0f);
             R_PushRect(dl, h, V4(0.05f, 0.52f, 0.72f, 1.0f));
             R_PushRect(dl, Rng2F32_FromXYWH(h.p0.x + 1.0f, h.p0.y + 1.0f, 6.0f, 6.0f),
@@ -281,7 +247,7 @@ UiCanvas_MinimapDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, vo
     Rng2F32 inner = Rng2F32_Make(V2(rect.p0.x + 2.0f, rect.p0.y + 2.0f),
                                  V2(rect.p1.x - 2.0f, rect.p1.y - 2.0f));
     F32 scale = 1.0f;
-    Rng2F32 page = UiModal_ContainRect(inner, asset->width, asset->height, &scale);
+    Rng2F32 page = UI_RectContain(inner, (F32)asset->width, (F32)asset->height, &scale);
     R_PushRect(dl, page, Theme_Page);
     Rng2F32 uv = Rng2F32_FromXYWH(0.0f, 0.0f, 1.0f, 1.0f);
     R_PushImage(dl, tex, page, uv, V4(1.0f, 1.0f, 1.0f, 1.0f));
@@ -296,20 +262,20 @@ UiCanvas_MinimapDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, vo
             if(c->id == croquis->id) current = c;
             if(c->planta_id != planta->id || !c->has_cue) continue;
             if(c->id == croquis->id) continue;
-            UiModal_DrawBand(dl, page, scale, c->cue.x, c->cue.y, c->cue.w, c->cue.h,
+            UI_PushImageBand(dl, page, scale, c->cue.x, c->cue.y, c->cue.w, c->cue.h,
                              Theme_Accent, 1.4f);
         }
     }
     if(croquis->has_cue)
     {
         Vec4F32 red = V4(0.94f, 0.27f, 0.27f, 1.0f);
-        UiModal_DrawBand(dl, page, scale, croquis->cue.x, croquis->cue.y, croquis->cue.w,
+        UI_PushImageBand(dl, page, scale, croquis->cue.x, croquis->cue.y, croquis->cue.w,
                          croquis->cue.h, red, 1.8f);
         Rng2F32 band = Rng2F32_FromXYWH(page.p0.x + (F32)croquis->cue.x * scale,
                                         page.p0.y + (F32)croquis->cue.y * scale,
                                         Max(3.0f, (F32)croquis->cue.w * scale),
                                         Max(3.0f, (F32)croquis->cue.h * scale));
-        UiModal_DrawBandLabel(dl, page, band, ModelStr512_View(&croquis->nombre), red);
+        UI_PushImageBandLabel(dl, page, band, ModelStr512_View(&croquis->nombre), red);
     }
     else
     {
@@ -339,9 +305,13 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
 
     UI_Input *in = &g_ui.input;
     DocUi *ui = &doc->ui;
-    if(!ui->view.ready) UiCanvas_Fit(rect, croquis, &ui->view);
+    if(!ui->view.ready)
+    {
+        UI_View2D_Fit(&ui->view, rect, (F32)MaxS32(1, croquis->crop.w),
+                      (F32)MaxS32(1, croquis->crop.h), 56.0f);
+    }
     if(!ui->view.ready) return;
-    View2D *view = &ui->view;
+    UI_View2D *view = &ui->view;
 
     if(in->focus_lost)
     {
@@ -358,15 +328,7 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
         if(wheel > 12.0f) wheel = 12.0f;
         if(wheel < -12.0f) wheel = -12.0f;
         F32 factor = powf(1.15f, wheel);
-        F32 old_scale = view->scale > 0.0001f ? view->scale : 1.0f;
-        F32 next = Clamp(0.05f, old_scale * factor, 8.0f);
-        F32 mx = in->mouse.x - rect.p0.x;
-        F32 my = in->mouse.y - rect.p0.y;
-        F32 ix = (mx - view->x) / old_scale;
-        F32 iy = (my - view->y) / old_scale;
-        view->scale = next;
-        view->x = mx - ix * next;
-        view->y = my - iy * next;
+        UI_View2D_ZoomAt(view, rect, in->mouse, factor, 0.05f, 8.0f);
     }
 
     // Panning an empty drag.
@@ -397,7 +359,7 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
         {
             if(in->left_down)
             {
-                Vec2F32 local = UiCanvas_ClampLocal(UiCanvas_ToLocal(rect, *view, in->mouse), croquis);
+                Vec2F32 local = UiCanvas_ClampLocal(UI_View2D_ToLocal(rect, *view, in->mouse), croquis);
                 p->polygon[ui->drag_vertex_index] = local;
             }
         }
@@ -412,7 +374,7 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
     // Keep the polygon preview pointer fresh.
     if(ui->tool == Tool_Polygon)
     {
-        ui->drawing_pointer = UiCanvas_ClampLocal(UiCanvas_ToLocal(rect, *view, in->mouse), croquis);
+        ui->drawing_pointer = UiCanvas_ClampLocal(UI_View2D_ToLocal(rect, *view, in->mouse), croquis);
         ui->drawing_has_pointer = true;
     }
     else
@@ -423,7 +385,7 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
     B8 press = UI_SigPressed(sig) && in->left_pressed && sig.box && sig.box->hovered;
     if(!press) return;
 
-    Vec2F32 local = UiCanvas_ClampLocal(UiCanvas_ToLocal(rect, *view, in->mouse), croquis);
+    Vec2F32 local = UiCanvas_ClampLocal(UI_View2D_ToLocal(rect, *view, in->mouse), croquis);
 
     if(ui->tool == Tool_Polygon)
     {
@@ -467,7 +429,7 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
     {
         for(U32 i = 0; i < selected->polygon_count; i += 1)
         {
-            Vec2F32 s = UiCanvas_ToScreen(rect, *view, selected->polygon[i]);
+            Vec2F32 s = UI_View2D_ToScreen(rect, *view, selected->polygon[i]);
             F32 dx = in->mouse.x - s.x;
             F32 dy = in->mouse.y - s.y;
             if(dx * dx + dy * dy <= 100.0f)

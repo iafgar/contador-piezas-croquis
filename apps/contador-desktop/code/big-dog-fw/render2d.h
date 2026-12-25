@@ -19,6 +19,12 @@ typedef struct R_Texture
     U32 width, height;
 } R_Texture;
 
+// Backend boundary: the graphics backend (main.cpp in this repo) implements
+// texture creation/destruction; callers stay independent of the backend API.
+function void R_TextureRelease(R_Texture *texture);
+function B8 R_TextureFromPixels(const void *pixels, U32 width, U32 height, B8 nearest, R_Texture *out, ErrorStatus *err);
+function B8 R_TextureFromImageMemory(const void *bytes, USize size, B8 nearest, R_Texture *out, ErrorStatus *err);
+
 struct R_Vertex
 {
     F32 x, y, z;

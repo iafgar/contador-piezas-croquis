@@ -49,6 +49,12 @@
 #include "big-dog-fw\render2d.h"
 #include "big-dog-fw\ui.h"
 #include "big-dog-fw\icons.h"
+#include "big-dog-fw\ui_theme.h"
+#include "big-dog-fw\ui_view2d.h"
+#include "big-dog-fw\ui_toast.h"
+#include "big-dog-fw\ui_modal.h"
+#include "big-dog-fw\ui_image_crop.h"
+#include "big-dog-fw\ui_tree.h"
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -2198,6 +2204,26 @@ D3D11_TextureFromImageMemory(const void *bytes, USize size, B8 nearest, R_Textur
     return ok;
 }
 
+// Backend-agnostic texture boundary declared in render2d.h.
+function void
+R_TextureRelease(R_Texture *texture)
+{
+    if(!texture) return;
+    D3D11_TextureRelease(texture);
+}
+
+function B8
+R_TextureFromPixels(const void *pixels, U32 width, U32 height, B8 nearest, R_Texture *out, ErrorStatus *err)
+{
+    return D3D11_TextureFromPixels(pixels, width, height, nearest, out, err);
+}
+
+function B8
+R_TextureFromImageMemory(const void *bytes, USize size, B8 nearest, R_Texture *out, ErrorStatus *err)
+{
+    return D3D11_TextureFromImageMemory(bytes, size, nearest, out, err);
+}
+
 //
 // ICONS
 //
@@ -2252,7 +2278,6 @@ Icon_Init(Arena *arena, ErrorStatus *err)
 #include "app\\images.h"
 #include "app\\doc_file.h"
 #include "app\\autosave.h"
-#include "app\\ui_theme.h"
 #include "app\\app.h"
 #include "app\\ui_modals.h"
 #include "app\\ui_tree.h"

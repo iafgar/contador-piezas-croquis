@@ -60,7 +60,7 @@ UiInspector_TextField(App *app, Doc *doc, const char *label, B8 required, UI_Tex
         {
             UI_TextColor(Theme_Text)
             {
-                UI_Signal sig = UI_TextInput(Ui_Key(key_suffix), edit, 0, UI_Fill(1.0f, 0.0f),
+                UI_Signal sig = UI_TextInput(UI_KeyFromCString(key_suffix), edit, 0, UI_Fill(1.0f, 0.0f),
                                              UI_Px(32.0f, 0.0f));
                 if(app->inspector.focus_request == field && sig.box)
                 {
