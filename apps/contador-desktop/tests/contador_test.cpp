@@ -1,6 +1,6 @@
 #define APP_CONSOLE 1
 #include "../code/big-dog-fw/base.h"
-#include "test_platform.h"
+#include "../code/big-dog-fw/platform.h"
 #include "../code/app/cbor.h"
 #include "../code/app/model.h"
 
@@ -14,6 +14,16 @@
 
 static int g_checks = 0;
 static int g_failures = 0;
+
+function B8
+Test_WidePathZ(String8 path, WCHAR *out, int cap)
+{
+    if(!path.data || path.len == 0) return false;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, (int)path.len, out, cap - 1);
+    if(n <= 0) return false;
+    out[n] = 0;
+    return true;
+}
 
 #define Check(expr) \
     do { \
