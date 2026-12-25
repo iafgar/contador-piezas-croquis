@@ -5,7 +5,7 @@
 // UI_TextEdit, validates and syncs the edit buffer into its model.
 
 #include "base.h"
-#include "ui.h"
+#include "ui_legacy.h"
 #include "ui_theme.h"
 
 typedef struct UI_FieldOpt

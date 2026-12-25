@@ -4,7 +4,7 @@
 // bottom center of the viewport. The app pushes messages and ticks/draws it.
 
 #include "base.h"
-#include "ui.h"
+#include "ui_legacy.h"
 #include "ui_theme.h"
 
 #define UI_TOAST_CAP 8

@@ -5,7 +5,7 @@
 // in this header and keep their own content/actions in the app.
 
 #include "base.h"
-#include "ui.h"
+#include "ui_legacy.h"
 #include "ui_theme.h"
 
 typedef enum UI_ModalResult

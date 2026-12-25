@@ -148,6 +148,12 @@ function UI_Insets UI_InsetsMake(F32 l, F32 t, F32 r, F32 b) { UI_Insets result 
 function UI_Insets UI_PaddingAll(F32 v)                     { return UI_InsetsMake(v, v, v, v); }
 function UI_Insets UI_PaddingXY(F32 x, F32 y)                { return UI_InsetsMake(x, y, x, y); }
 
+function B32
+UI_InsetsHasPositive(UI_Insets insets)
+{
+    return insets.l > 0.0f || insets.t > 0.0f || insets.r > 0.0f || insets.b > 0.0f;
+}
+
 typedef enum UI_Align
 {
     UI_Align_Start,
@@ -172,6 +178,25 @@ typedef enum UI_LayoutKind
     UI_Layout_Overlay,
     UI_Layout_COUNT
 } UI_LayoutKind;
+
+// CSS-like flex-direction. Overlay remains available as a UI extension through
+// UI_SetNextOverlay().
+typedef enum UI_FlexDirection
+{
+    UI_FlexDirection_Column,
+    UI_FlexDirection_Row,
+    UI_FlexDirection_COUNT
+} UI_FlexDirection;
+
+// CSS-like justify-content for the main axis. Only Start/Center/End are
+// implemented for now; SpaceBetween/Around/Evenly are intentionally pending.
+typedef enum UI_Justify
+{
+    UI_Justify_Start,
+    UI_Justify_Center,
+    UI_Justify_End,
+    UI_Justify_COUNT
+} UI_Justify;
 
 // anchor bits: 0 = start, 1 = center, 2 = end, per axis
 typedef enum UI_AnchorPoint
@@ -282,6 +307,30 @@ UI_AlignFactor(UI_Align align)
 }
 
 function F32
+UI_JustifyFactor(UI_Justify justify)
+{
+    switch(justify)
+    {
+        case UI_Justify_Center: return 0.5f;
+        case UI_Justify_End:    return 1.0f;
+        default:                return 0.0f;
+    }
+}
+
+// Legacy UI_SetNextAlign() takes per-axis UI_Align values. When that axis is
+// the main axis of a flex layout, map it to the equivalent justify-content.
+function UI_Justify
+UI_JustifyFromAlign(UI_Align align)
+{
+    switch(align)
+    {
+        case UI_Align_Center: return UI_Justify_Center;
+        case UI_Align_End:    return UI_Justify_End;
+        default:              return UI_Justify_Start;
+    }
+}
+
+function F32
 UI_AnchorFactor(UI_AnchorPoint point, Axis2 axis)
 {
     U32 v = (U32)point;
@@ -330,60 +379,63 @@ UI_ColorOpacity(Vec4F32 color, F32 opacity)
 //
 
 // NOTE: the X/Y pairs must stay adjacent (flag << axis is used in layout).
+// Presentation/layout flags prefixed with "Internal" are implementation
+// details; the public CSS-like API lives in the UI_SetNext*/UI_* macros below.
+// Pre-refactor flag names live in ui_legacy.h.
 typedef U64 UI_BoxFlags;
 enum
 {
-    UI_BoxFlag_Clickable         = (1ull << 0),
-    UI_BoxFlag_Disabled          = (1ull << 1),
-    UI_BoxFlag_DrawBackground    = (1ull << 2),
-    UI_BoxFlag_DrawBorder        = (1ull << 3),
-    UI_BoxFlag_DrawText          = (1ull << 4),
-    UI_BoxFlag_DrawDropShadow    = (1ull << 5),
-    UI_BoxFlag_DrawHotEffects    = (1ull << 6),
-    UI_BoxFlag_DrawActiveEffects = (1ull << 7),
+    UI_BoxFlag_Clickable                 = (1ull << 0),
+    UI_BoxFlag_Disabled                  = (1ull << 1),
+    UI_BoxFlag_InternalDrawBackground    = (1ull << 2),
+    UI_BoxFlag_InternalDrawBorder        = (1ull << 3),
+    UI_BoxFlag_InternalDrawText          = (1ull << 4),
+    UI_BoxFlag_InternalDrawDropShadow    = (1ull << 5),
+    UI_BoxFlag_InternalDrawHotEffects    = (1ull << 6),
+    UI_BoxFlag_InternalDrawActiveEffects = (1ull << 7),
 
-    UI_BoxFlag_AllowOverflowX    = (1ull << 8),
-    UI_BoxFlag_AllowOverflowY    = (1ull << 9),
-    UI_BoxFlag_FloatingX         = (1ull << 10),
-    UI_BoxFlag_FloatingY         = (1ull << 11),
-    UI_BoxFlag_SkipViewOffX      = (1ull << 12),
-    UI_BoxFlag_SkipViewOffY      = (1ull << 13),
-    UI_BoxFlag_ScrollX           = (1ull << 14),
-    UI_BoxFlag_ScrollY           = (1ull << 15),
+    UI_BoxFlag_InternalAllowOverflowX    = (1ull << 8),
+    UI_BoxFlag_InternalAllowOverflowY    = (1ull << 9),
+    UI_BoxFlag_FloatingX                 = (1ull << 10),
+    UI_BoxFlag_FloatingY                 = (1ull << 11),
+    UI_BoxFlag_SkipViewOffX              = (1ull << 12),
+    UI_BoxFlag_SkipViewOffY              = (1ull << 13),
+    UI_BoxFlag_InternalScrollX           = (1ull << 14),
+    UI_BoxFlag_InternalScrollY           = (1ull << 15),
 
-    UI_BoxFlag_Clip              = (1ull << 16),
-    UI_BoxFlag_LayoutRow         = (1ull << 17),
-    UI_BoxFlag_TextCenter        = (1ull << 18),
-    UI_BoxFlag_TextRight         = (1ull << 19),
-    UI_BoxFlag_Slider            = (1ull << 20),
-    UI_BoxFlag_CheckMark         = (1ull << 21),
-    UI_BoxFlag_KeepOnScreen      = (1ull << 22),
-    UI_BoxFlag_DisableTrunc      = (1ull << 23),
-    UI_BoxFlag_Focusable         = (1ull << 24),
-    UI_BoxFlag_DrawGrip          = (1ull << 25),
-    UI_BoxFlag_TextInput         = (1ull << 26),
-    UI_BoxFlag_TextMultiline     = (1ull << 27),
+    UI_BoxFlag_InternalClip              = (1ull << 16),
+    UI_BoxFlag_InternalLayoutRow         = (1ull << 17),
+    UI_BoxFlag_InternalTextCenter        = (1ull << 18),
+    UI_BoxFlag_InternalTextRight         = (1ull << 19),
+    UI_BoxFlag_Slider                    = (1ull << 20),
+    UI_BoxFlag_CheckMark                 = (1ull << 21),
+    UI_BoxFlag_KeepOnScreen              = (1ull << 22),
+    UI_BoxFlag_DisableTrunc              = (1ull << 23),
+    UI_BoxFlag_Focusable                 = (1ull << 24),
+    UI_BoxFlag_DrawGrip                  = (1ull << 25),
+    UI_BoxFlag_TextInput                 = (1ull << 26),
+    UI_BoxFlag_TextMultiline             = (1ull << 27),
 
-    UI_BoxFlag_ScrollbarX        = (1ull << 28),
-    UI_BoxFlag_ScrollbarY        = (1ull << 29),
+    UI_BoxFlag_InternalScrollbarX        = (1ull << 28),
+    UI_BoxFlag_InternalScrollbarY        = (1ull << 29),
 };
 
 // High bits are macros (not enum values) so the header stays C-compatible and
 // MSVC does not truncate 64-bit enum constants.
-#define UI_BoxFlag_PointerPassthrough (1ull << 30)
-#define UI_BoxFlag_CapturePointer     (1ull << 31)
-#define UI_BoxFlag_DrawImage          (1ull << 32)
-#define UI_BoxFlag_TableBody          (1ull << 33)
+#define UI_BoxFlag_PointerPassthrough      (1ull << 30)
+#define UI_BoxFlag_CapturePointer          (1ull << 31)
+#define UI_BoxFlag_InternalDrawImage       (1ull << 32)
+#define UI_BoxFlag_TableBody               (1ull << 33)
 // Reserves padding.r / padding.b for the scrollbars of the scroll axes present
 // on the box, so bars never overlap the content. Applied when the box is built
 // (before its children), using the previous frame's overflow to decide.
-#define UI_BoxFlag_ScrollbarGutter    (1ull << 34)
+#define UI_BoxFlag_InternalScrollbarGutter (1ull << 34)
 
-#define UI_BoxFlag_Floating (UI_BoxFlag_FloatingX|UI_BoxFlag_FloatingY)
-#define UI_BoxFlag_Scroll   (UI_BoxFlag_ScrollX|UI_BoxFlag_ScrollY)
-#define UI_BoxFlag_Overflow (UI_BoxFlag_AllowOverflowX|UI_BoxFlag_AllowOverflowY)
-#define UI_BoxFlag_SkipViewOff (UI_BoxFlag_SkipViewOffX|UI_BoxFlag_SkipViewOffY)
-#define UI_BoxFlag_Scrollbar (UI_BoxFlag_ScrollbarX|UI_BoxFlag_ScrollbarY)
+#define UI_BoxFlag_Floating        (UI_BoxFlag_FloatingX|UI_BoxFlag_FloatingY)
+#define UI_BoxFlag_InternalScroll  (UI_BoxFlag_InternalScrollX|UI_BoxFlag_InternalScrollY)
+#define UI_BoxFlag_InternalOverflow (UI_BoxFlag_InternalAllowOverflowX|UI_BoxFlag_InternalAllowOverflowY)
+#define UI_BoxFlag_InternalScrollbar (UI_BoxFlag_InternalScrollbarX|UI_BoxFlag_InternalScrollbarY)
+#define UI_BoxFlag_SkipViewOff     (UI_BoxFlag_SkipViewOffX|UI_BoxFlag_SkipViewOffY)
 
 //
 // TEXT ALIGNMENT
@@ -469,9 +521,11 @@ struct UI_Box
     UI_Size pref_size[Axis2_COUNT];
     Axis2 child_layout_axis;
     UI_LayoutKind layout;
+    UI_Justify justify;
     UI_Align child_align[Axis2_COUNT];
     UI_Align self_align[Axis2_COUNT];
     UI_Insets padding;
+    UI_Insets border_width; // per-side border thickness (uniform color)
     F32 child_gap;
     Vec2F32 fixed_position;
     B8 has_attach;
@@ -529,8 +583,10 @@ typedef struct UI_Style
     UI_Size pref_size[Axis2_COUNT];
     Axis2 child_layout_axis;
     UI_LayoutKind layout;
+    UI_Justify justify;
     UI_Align child_align[Axis2_COUNT];
     UI_Insets padding;
+    UI_Insets border_width;
     F32 child_gap;
     Vec4F32 bg;
     Vec4F32 text_color;
@@ -552,9 +608,11 @@ UI_StyleDefault(void)
     s.pref_size[Axis2_Y] = UI_SizeAuto();
     s.child_layout_axis = Axis2_Y;
     s.layout = UI_Layout_Column;
+    s.justify = UI_Justify_Start;
     s.child_align[Axis2_X] = UI_Align_Start;
     s.child_align[Axis2_Y] = UI_Align_Start;
     s.padding = UI_PaddingAll(UI_Em(0.3f));
+    s.border_width = UI_PaddingAll(0.0f);
     s.child_gap = 0.0f;
     s.bg = V4(0.0f, 0.0f, 0.0f, 0.0f);
     s.text_color = V4(0.90f, 0.92f, 0.95f, 1.0f);
@@ -579,6 +637,12 @@ typedef struct UI_BoxOpt
     B32 has_pref_size[Axis2_COUNT];
     Axis2 child_layout_axis; // Axis2_COUNT == inherit
     UI_LayoutKind layout;    // UI_Layout_COUNT == inherit
+    UI_Justify justify;
+    B32 has_justify;
+    B32 has_align_items;
+    UI_Align align_items;
+    B32 has_align_self;
+    UI_Align align_self;
     B32 has_align[Axis2_COUNT];
     UI_Align align[Axis2_COUNT];
     B32 has_self_align[Axis2_COUNT];
@@ -593,6 +657,8 @@ typedef struct UI_BoxOpt
     void *custom_draw_user;
     UI_Insets padding;
     B32 has_padding;
+    UI_Insets border_width;
+    B32 has_border_width;
     F32 child_gap;
     B32 has_child_gap;
     Vec4F32 text_color;
@@ -1051,7 +1117,7 @@ UI_BoxContainsPointer(UI_Box *box)
     Rng2F32 rect = box->rect;
     for(UI_Box *p = box->parent; p; p = p->parent)
     {
-        if(p->flags & UI_BoxFlag_Clip)
+        if(p->flags & UI_BoxFlag_InternalClip)
         {
             rect = Rng2F32_Intersect(rect, p->rect);
         }
@@ -1145,8 +1211,8 @@ UI_PointerOwnerResolve(void)
             B32 interactive = (box->flags & (UI_BoxFlag_Clickable |
                                              UI_BoxFlag_CapturePointer |
                                              UI_BoxFlag_Focusable)) != 0;
-            B32 opaque = ((box->flags & UI_BoxFlag_DrawBackground) ||
-                          (box->flags & UI_BoxFlag_DrawImage)) &&
+            B32 opaque = ((box->flags & UI_BoxFlag_InternalDrawBackground) ||
+                          (box->flags & UI_BoxFlag_InternalDrawImage)) &&
                          UI_BackgroundOpaque(box->background) &&
                          (box->opacity > 0.01f);
 
@@ -1178,8 +1244,8 @@ UI_PointerOwnerResolve(void)
             break;
         }
 
-        if(((box->flags & UI_BoxFlag_DrawBackground) ||
-            (box->flags & UI_BoxFlag_DrawImage)) &&
+        if(((box->flags & UI_BoxFlag_InternalDrawBackground) ||
+            (box->flags & UI_BoxFlag_InternalDrawImage)) &&
            UI_BackgroundOpaque(box->background) &&
            box->opacity > 0.01f)
         {
@@ -1338,15 +1404,23 @@ UI_NextClear(void)
     ui->next.layout = UI_Layout_COUNT;
 }
 
-function void UI_SetNextPrefSize(Axis2 axis, UI_Size size) { g_ui.next.pref_size[axis] = size; g_ui.next.has_pref_size[axis] = true; }
+// Width / height replace the old UI_SetNextPrefSize(axis, size) pair.
+// ui_legacy.h keeps the old spelling for unmigrated call sites.
+function void UI_SetNextWidth(UI_Size size)                 { g_ui.next.pref_size[Axis2_X] = size; g_ui.next.has_pref_size[Axis2_X] = true; }
+function void UI_SetNextHeight(UI_Size size)                { g_ui.next.pref_size[Axis2_Y] = size; g_ui.next.has_pref_size[Axis2_Y] = true; }
+
+// CSS-like flex options. Overlay stays as a UI extension for stacked layers.
 function void
-UI_SetNextChildLayoutAxis(Axis2 axis)
+UI_SetNextFlexDirection(UI_FlexDirection direction)
 {
-    g_ui.next.child_layout_axis = axis;
-    g_ui.next.layout = (axis == Axis2_X) ? UI_Layout_Row : UI_Layout_Column;
+    g_ui.next.layout = (direction == UI_FlexDirection_Row) ? UI_Layout_Row : UI_Layout_Column;
 }
-function void UI_SetNextLayoutKind(UI_LayoutKind layout)   { g_ui.next.layout = layout; }
-function void UI_SetNextFlags(UI_BoxFlags flags)           { g_ui.next.flags |= flags; }
+function void UI_SetNextOverlay(void)                       { g_ui.next.layout = UI_Layout_Overlay; }
+function void UI_SetNextJustify(UI_Justify justify)         { g_ui.next.justify = justify; g_ui.next.has_justify = true; }
+function void UI_SetNextAlignItems(UI_Align align)          { g_ui.next.align_items = align; g_ui.next.has_align_items = true; }
+function void UI_SetNextAlignSelf(UI_Align align)           { g_ui.next.align_self = align; g_ui.next.has_align_self = true; }
+
+function void UI_SetNextFlags(UI_BoxFlags flags)            { g_ui.next.flags |= flags; }
 function void
 UI_SetNextPad(F32 pad)
 {
@@ -1354,9 +1428,11 @@ UI_SetNextPad(F32 pad)
     g_ui.next.has_padding = true;
 }
 function void UI_SetNextPadding(UI_Insets padding)          { g_ui.next.padding = padding; g_ui.next.has_padding = true; }
-function void UI_SetNextGap(F32 gap)                       { g_ui.next.child_gap = gap; g_ui.next.has_child_gap = true; }
-function void UI_SetNextAlign(Axis2 axis, UI_Align align)  { g_ui.next.align[axis] = align; g_ui.next.has_align[axis] = true; }
-function void UI_SetNextSelfAlign(Axis2 axis, UI_Align align) { g_ui.next.self_align[axis] = align; g_ui.next.has_self_align[axis] = true; }
+function void UI_SetNextGap(F32 gap)                        { g_ui.next.child_gap = gap; g_ui.next.has_child_gap = true; }
+
+// Per-side border widths with a single color (colors per side are pending).
+function void UI_SetNextBorder(F32 width)         { g_ui.next.border_width = UI_PaddingAll(width); g_ui.next.has_border_width = true; }
+function void UI_SetNextBorders(UI_Insets widths) { g_ui.next.border_width = widths; g_ui.next.has_border_width = true; }
 function void
 UI_SetNextBackground(UI_Background background)
 {
@@ -1366,11 +1442,11 @@ UI_SetNextBackground(UI_Background background)
 
     if(background.has_color)
     {
-        g_ui.next.flags |= UI_BoxFlag_DrawBackground;
+        g_ui.next.flags |= UI_BoxFlag_InternalDrawBackground;
     }
     if(background.has_image)
     {
-        g_ui.next.flags |= UI_BoxFlag_DrawImage;
+        g_ui.next.flags |= UI_BoxFlag_InternalDrawImage;
     }
 }
 
@@ -1380,7 +1456,7 @@ UI_SetNextBg(Vec4F32 color)
     g_ui.next.background.has_color = true;
     g_ui.next.background.color = color;
     g_ui.next.has_background = true;
-    g_ui.next.flags |= UI_BoxFlag_DrawBackground;
+    g_ui.next.flags |= UI_BoxFlag_InternalDrawBackground;
 }
 
 function void
@@ -1402,7 +1478,7 @@ UI_SetNextShadow(F32 offset_y, F32 blur, F32 alpha)
     g_ui.next.has_shadow_blur = true;
     g_ui.next.shadow_alpha = alpha;
     g_ui.next.has_shadow_alpha = true;
-    g_ui.next.flags |= UI_BoxFlag_DrawDropShadow;
+    g_ui.next.flags |= UI_BoxFlag_InternalDrawDropShadow;
 }
 function void UI_SetNextOpacity(F32 opacity)               { g_ui.next.opacity = opacity; g_ui.next.has_opacity = true; }
 function void UI_SetNextTextScale(F32 scale)               { g_ui.next.text_scale = scale; g_ui.next.has_text_scale = true; }
@@ -1435,7 +1511,7 @@ UI_SetNextImage(UI_Image image)
     g_ui.next.background.has_image = true;
     g_ui.next.background.image = UI_ImageTintNormalize(image);
     g_ui.next.has_background = true;
-    g_ui.next.flags |= UI_BoxFlag_DrawImage;
+    g_ui.next.flags |= UI_BoxFlag_InternalDrawImage;
 }
 
 function void
@@ -1473,7 +1549,7 @@ UI_SetNextFixedPos(Vec2F32 p)
 function void
 UI_BoxReserveScrollbarGutter(UI_Box *box)
 {
-    if(!(box->flags & UI_BoxFlag_ScrollbarGutter))
+    if(!(box->flags & UI_BoxFlag_InternalScrollbarGutter))
     {
         return;
     }
@@ -1484,13 +1560,13 @@ UI_BoxReserveScrollbarGutter(UI_Box *box)
 
     for(S32 axis = Axis2_X; axis < Axis2_COUNT; axis += 1)
     {
-        if(!(box->flags & (UI_BoxFlag_ScrollX << axis)))
+        if(!(box->flags & (UI_BoxFlag_InternalScrollX << axis)))
         {
             continue;
         }
 
-        F32 pad_start = (axis == Axis2_X) ? base_padding.l : base_padding.t;
-        F32 pad_end = (axis == Axis2_X) ? base_padding.r : base_padding.b;
+        F32 pad_start = (axis == Axis2_X) ? base_padding.l + box->border_width.l : base_padding.t + box->border_width.t;
+        F32 pad_end = (axis == Axis2_X) ? base_padding.r + box->border_width.r : base_padding.b + box->border_width.b;
         F32 view = box->computed_size[axis] - pad_start - pad_end;
         F32 total = box->view_bounds.v[axis];
 
@@ -1555,6 +1631,24 @@ UI_BoxMakeFromKey(UI_BoxFlags flags, UI_Key key)
     box->layout = ui->next.layout != UI_Layout_COUNT ? ui->next.layout : style->layout;
     box->child_layout_axis = (box->layout == UI_Layout_Row) ? Axis2_X : Axis2_Y;
     box->padding = ui->next.has_padding ? ui->next.padding : style->padding;
+
+    B32 style_border = UI_InsetsHasPositive(style->border_width);
+    box->border_width = ui->next.has_border_width ? ui->next.border_width : style->border_width;
+    if(UI_InsetsHasPositive(box->border_width))
+    {
+        box->flags |= UI_BoxFlag_InternalDrawBorder;
+    }
+    else if(ui->next.has_border_width)
+    {
+        box->flags &= ~UI_BoxFlag_InternalDrawBorder;
+    }
+    else if(!style_border && (box->flags & UI_BoxFlag_InternalDrawBorder))
+    {
+        // Legacy DrawBorder bit: keep its old 1px meaning when no explicit
+        // border width was supplied.
+        box->border_width = UI_PaddingAll(1.0f);
+    }
+
     box->child_gap = ui->next.has_child_gap ? ui->next.child_gap : style->child_gap;
     box->opacity = ui->next.has_opacity ? ui->next.opacity : style->opacity;
     box->text_scale = ui->next.has_text_scale ? ui->next.text_scale : style->text_scale;
@@ -1590,13 +1684,59 @@ UI_BoxMakeFromKey(UI_BoxFlags flags, UI_Key key)
     }
 
     //- terse conveniences
-    if(box->flags & UI_BoxFlag_LayoutRow)
+    if(box->flags & UI_BoxFlag_InternalLayoutRow)
     {
         box->layout = UI_Layout_Row;
         box->child_layout_axis = Axis2_X;
     }
-    if(box->flags & UI_BoxFlag_TextCenter) box->text_align = UI_TextAlign_Center;
-    if(box->flags & UI_BoxFlag_TextRight) box->text_align = UI_TextAlign_Right;
+    if(box->flags & UI_BoxFlag_InternalTextCenter) box->text_align = UI_TextAlign_Center;
+    if(box->flags & UI_BoxFlag_InternalTextRight) box->text_align = UI_TextAlign_Right;
+
+    //- CSS-like justify / align properties (overlay stays per-axis/self-align)
+    box->justify = ui->next.has_justify ? ui->next.justify : style->justify;
+    if(box->layout != UI_Layout_Overlay)
+    {
+        Axis2 main_axis = box->child_layout_axis;
+        Axis2 cross_axis = (main_axis == Axis2_X) ? Axis2_Y : Axis2_X;
+
+        // Unmigrated per-axis UI_SetNextAlign()/scoped UI_AlignX/Y still map
+        // onto justify when they target the main axis.
+        if(!ui->next.has_justify)
+        {
+            if(ui->next.has_align[main_axis])
+            {
+                box->justify = UI_JustifyFromAlign(ui->next.align[main_axis]);
+            }
+            else if(style->justify == UI_Justify_Start && style->child_align[main_axis] != UI_Align_Start)
+            {
+                box->justify = UI_JustifyFromAlign(style->child_align[main_axis]);
+            }
+        }
+
+        if(ui->next.has_align_items)
+        {
+            box->child_align[cross_axis] = ui->next.align_items;
+        }
+
+        if(ui->next.has_align_self)
+        {
+            if(parent->layout == UI_Layout_Overlay)
+            {
+                box->self_align[Axis2_X] = ui->next.align_self;
+                box->self_align[Axis2_Y] = ui->next.align_self;
+            }
+            else
+            {
+                Axis2 parent_cross = (parent->child_layout_axis == Axis2_X) ? Axis2_Y : Axis2_X;
+                box->self_align[parent_cross] = ui->next.align_self;
+            }
+        }
+    }
+    else if(ui->next.has_align_self)
+    {
+        box->self_align[Axis2_X] = ui->next.align_self;
+        box->self_align[Axis2_Y] = ui->next.align_self;
+    }
 
     UI_NextClear();
     UI_PushBuildBox(box);
@@ -1794,13 +1934,30 @@ UI_SignalFromBox(UI_Box *box)
 function F32
 UI_PadStart(UI_Box *box, Axis2 axis)
 {
-    return axis == Axis2_X ? box->padding.l : box->padding.t;
+    F32 border = (axis == Axis2_X) ? box->border_width.l : box->border_width.t;
+    F32 padding = (axis == Axis2_X) ? box->padding.l : box->padding.t;
+    return border + padding;
 }
 
 function F32
 UI_PadEnd(UI_Box *box, Axis2 axis)
 {
-    return axis == Axis2_X ? box->padding.r : box->padding.b;
+    F32 border = (axis == Axis2_X) ? box->border_width.r : box->border_width.b;
+    F32 padding = (axis == Axis2_X) ? box->padding.r : box->padding.b;
+    return border + padding;
+}
+
+// Content inset = border + padding. Background/border/custom draw still use
+// the outer border box; children, text and scroll content use this inset.
+function UI_Insets
+UI_ContentInset(UI_Box *box)
+{
+    UI_Insets result;
+    result.l = box->padding.l + box->border_width.l;
+    result.t = box->padding.t + box->border_width.t;
+    result.r = box->padding.r + box->border_width.r;
+    result.b = box->padding.b + box->border_width.b;
+    return result;
 }
 
 function F32
@@ -1882,8 +2039,7 @@ UI_CalcSizesStandalone(UI_Box *box, Axis2 axis)
         case UI_SizeKind_TextContent:
         {
             Vec2F32 dim = UI_BoxTextSize(box);
-            F32 pad = (axis == Axis2_X) ? (box->padding.l + box->padding.r)
-                                        : (box->padding.t + box->padding.b);
+            F32 pad = UI_PadStart(box, axis) + UI_PadEnd(box, axis);
             box->computed_size[axis] = (axis == Axis2_X ? dim.x : dim.y) * box->text_scale + size.value + pad;
         } break;
 
@@ -1897,8 +2053,7 @@ UI_CalcSizesStandalone(UI_Box *box, Axis2 axis)
             if(!box->first && box->string.len > 0)
             {
                 Vec2F32 dim = UI_BoxTextSize(box);
-                F32 pad = (axis == Axis2_X) ? (box->padding.l + box->padding.r)
-                                            : (box->padding.t + box->padding.b);
+                F32 pad = UI_PadStart(box, axis) + UI_PadEnd(box, axis);
                 box->computed_size[axis] = (axis == Axis2_X ? dim.x : dim.y) * box->text_scale + pad;
             }
             else
@@ -2153,7 +2308,7 @@ UI_ResolveFlex(UI_Box *box, Axis2 axis)
 function void
 UI_EnforceConstraints(UI_Box *box, Axis2 axis)
 {
-    B32 allow_overflow = (box->flags & (UI_BoxFlag_AllowOverflowX << axis)) != 0;
+    B32 allow_overflow = (box->flags & (UI_BoxFlag_InternalAllowOverflowX << axis)) != 0;
     F32 allowed = UI_ContentSize(box, axis);
 
     if(box->layout == UI_Layout_Overlay)
@@ -2277,9 +2432,11 @@ UI_PositionRec(UI_Box *box, Axis2 axis)
     }
 
     F32 extra = Max(0.0f, content - content_extent);
-    F32 group_offset = (box->layout == UI_Layout_Overlay)
-                           ? 0.0f
-                           : UI_AlignFactor(box->child_align[axis]) * extra;
+    F32 group_offset = 0.0f;
+    if(box->layout != UI_Layout_Overlay && axis == box->child_layout_axis)
+    {
+        group_offset = UI_JustifyFactor(box->justify) * extra;
+    }
 
     for(UI_Box *child = box->first; child; child = child->next)
     {
@@ -2404,7 +2561,7 @@ UI_ScrollUpdate(void)
         for(S64 i = (S64)ui->build_box_count - 1; i >= 0; --i)
         {
             UI_Box *box = ui->build_boxes[i];
-            if(!(box->flags & UI_BoxFlag_Scroll)) continue;
+            if(!(box->flags & UI_BoxFlag_InternalScroll)) continue;
             if(!UI_BoxContainsPointer(box)) continue;
 
             if(owner_index > (S32)i)
@@ -2425,8 +2582,8 @@ UI_ScrollUpdate(void)
                 }
             }
 
-            B32 scroll_x = (box->flags & UI_BoxFlag_ScrollX) != 0;
-            B32 scroll_y = (box->flags & UI_BoxFlag_ScrollY) != 0;
+            B32 scroll_x = (box->flags & UI_BoxFlag_InternalScrollX) != 0;
+            B32 scroll_y = (box->flags & UI_BoxFlag_InternalScrollY) != 0;
             B32 can_x = scroll_x &&
                         (box->view_bounds.x - UI_ContentSize(box, Axis2_X) > 0.5f);
             B32 can_y = scroll_y &&
@@ -2468,9 +2625,9 @@ UI_ScrollUpdate(void)
     for(U64 i = 0; i < ui->build_box_count; ++i)
     {
         UI_Box *box = ui->build_boxes[i];
-        if(!(box->flags & UI_BoxFlag_Scroll)) continue;
+        if(!(box->flags & UI_BoxFlag_InternalScroll)) continue;
 
-        if(box->flags & UI_BoxFlag_ScrollX)
+        if(box->flags & UI_BoxFlag_InternalScrollX)
         {
             F32 max_off = Max(0.0f, box->view_bounds.x - UI_ContentSize(box, Axis2_X));
             box->view_off_target.x = Clamp(0.0f, box->view_off_target.x, max_off);
@@ -2478,7 +2635,7 @@ UI_ScrollUpdate(void)
                                           g_ui_scroll_rate, ui->dt);
         }
 
-        if(box->flags & UI_BoxFlag_ScrollY)
+        if(box->flags & UI_BoxFlag_InternalScrollY)
         {
             F32 max_off = Max(0.0f, box->view_bounds.y - UI_ContentSize(box, Axis2_Y));
             box->view_off_target.y = Clamp(0.0f, box->view_off_target.y, max_off);
@@ -2518,11 +2675,11 @@ UI_ScrollbarGeomFromBox(UI_Box *bar)
     }
 
     Axis2 axis;
-    if(bar->flags & UI_BoxFlag_ScrollbarY)
+    if(bar->flags & UI_BoxFlag_InternalScrollbarY)
     {
         axis = Axis2_Y;
     }
-    else if(bar->flags & UI_BoxFlag_ScrollbarX)
+    else if(bar->flags & UI_BoxFlag_InternalScrollbarX)
     {
         axis = Axis2_X;
     }
@@ -2646,14 +2803,14 @@ UI_ScrollbarHandleInput(UI_Box *bar, UI_Signal sig)
 // Builds a scrollbar for one axis of a scrollable box. Call it after the
 // scrollable content (as the last child) so painting, hit-testing and the
 // anonymous-key ordering all stay correct. If the box has
-// UI_BoxFlag_ScrollbarGutter, its padding already reserves the bar's strip;
+// UI_BoxFlag_InternalScrollbarGutter, its padding already reserves the bar's strip;
 // the floating bar is anchored at the outer edge, inside that gutter.
 function void
 UI_Scrollbar(UI_Box *scroll_box, Axis2 axis)
 {
     Assertion(scroll_box != null);
     Assertion(axis == Axis2_X || axis == Axis2_Y);
-    Assertion((scroll_box->flags & (UI_BoxFlag_ScrollX << axis)) != 0);
+    Assertion((scroll_box->flags & (UI_BoxFlag_InternalScrollX << axis)) != 0);
 
     F32 view = UI_ContentSize(scroll_box, axis);
     F32 total = scroll_box->view_bounds.v[axis];
@@ -2667,7 +2824,7 @@ UI_Scrollbar(UI_Box *scroll_box, Axis2 axis)
     F32 margin = UI_Em(g_ui_scrollbar_margin_em);
 
     Axis2 other = (axis == Axis2_Y) ? Axis2_X : Axis2_Y;
-    B32 other_overflow = (scroll_box->flags & (UI_BoxFlag_ScrollX << other)) != 0 &&
+    B32 other_overflow = (scroll_box->flags & (UI_BoxFlag_InternalScrollX << other)) != 0 &&
                          (scroll_box->view_bounds.v[other] - UI_ContentSize(scroll_box, other) > 0.5f);
 
     F32 x;
@@ -2695,10 +2852,10 @@ UI_Scrollbar(UI_Box *scroll_box, Axis2 axis)
         UI_SetNextFlags(UI_BoxFlag_Floating |
                         UI_BoxFlag_SkipViewOff |
                         UI_BoxFlag_Clickable |
-                        UI_BoxFlag_DrawBackground |
-                        (axis == Axis2_Y ? UI_BoxFlag_ScrollbarY : UI_BoxFlag_ScrollbarX));
-        UI_SetNextPrefSize(Axis2_X, UI_Px(w, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Px(h, 1.0f));
+                        UI_BoxFlag_InternalDrawBackground |
+                        (axis == Axis2_Y ? UI_BoxFlag_InternalScrollbarY : UI_BoxFlag_InternalScrollbarX));
+        UI_SetNextWidth(UI_Px(w, 1.0f));
+        UI_SetNextHeight(UI_Px(h, 1.0f));
         UI_SetNextFixedPos(V2(x, y));
         UI_SetNextPad(0.0f);
         UI_SetNextBg(g_ui_scrollbar_track);
@@ -2867,7 +3024,9 @@ UI_MakeRoot(UI_Key key, Rng2F32 viewport)
     box->rect = viewport;
     box->child_layout_axis = Axis2_Y;
     box->layout = UI_Layout_Column;
+    box->justify = UI_Justify_Start;
     box->padding = UI_PaddingAll(0.0f);
+    box->border_width = UI_PaddingAll(0.0f);
     box->child_gap = 0.0f;
     box->opacity = 1.0f;
     box->text_scale = 1.0f;
@@ -2959,7 +3118,7 @@ UI_Begin(Font_Atlas *font_atlas, U32 default_font_size, Rng2F32 viewport, UI_Inp
 
     //- layers: main tree, popups, tooltips (painted in that order)
     ui->root = UI_MakeRoot(UI_KeyFromString(UI_KeyZero(), S("###root")), viewport);
-    ui->root->flags = UI_BoxFlag_DrawBackground;
+    ui->root->flags = UI_BoxFlag_InternalDrawBackground;
 
     ui->popup_root = UI_MakeRoot(UI_KeyFromString(UI_KeyZero(), S("###popup_root")), viewport);
     ui->tooltip_root = UI_MakeRoot(UI_KeyFromString(UI_KeyZero(), S("###tooltip_root")), viewport);
@@ -3005,10 +3164,10 @@ UI_HoverTextFlush(void)
     {
         UI_SetNextFlags(UI_BoxFlag_Floating |
                         UI_BoxFlag_KeepOnScreen |
-                        UI_BoxFlag_DrawBackground |
-                        UI_BoxFlag_DrawBorder |
-                        UI_BoxFlag_DrawDropShadow |
-                        UI_BoxFlag_Clip);
+                        UI_BoxFlag_InternalDrawBackground |
+                        UI_BoxFlag_InternalDrawBorder |
+                        UI_BoxFlag_InternalDrawDropShadow |
+                        UI_BoxFlag_InternalClip);
         UI_SetNextFixedPos(V2(ui->input.mouse.x + UI_Em(0.8f),
                               ui->input.mouse.y + UI_Em(1.0f)));
         UI_SetNextPad(UI_Em(0.3f));
@@ -3021,7 +3180,7 @@ UI_HoverTextFlush(void)
         UI_PushParent(panel);
         {
             UI_SetNextPad(UI_Em(0.2f));
-            UI_Box *label = UI_BoxMakeFromKey(UI_BoxFlag_DrawText,
+            UI_Box *label = UI_BoxMakeFromKey(UI_BoxFlag_InternalDrawText,
                                               UI_KeyFromString(panel->key, S("###hover_text_label")));
             label->string = owner->hover_text;
         }
@@ -3115,7 +3274,7 @@ UI_End(void)
             anim_active = true;
             break;
         }
-        if(box->flags & UI_BoxFlag_Scroll)
+        if(box->flags & UI_BoxFlag_InternalScroll)
         {
             if(Abs(box->view_off.x - box->view_off_target.x) > 0.05f ||
                Abs(box->view_off.y - box->view_off_target.y) > 0.05f)
@@ -3295,11 +3454,11 @@ UI_DrawImageBox(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip)
 
     UI_Image *image = &box->background.image;
     Vec4F32 tint = image->tint;
-    if(box->flags & UI_BoxFlag_DrawHotEffects)
+    if(box->flags & UI_BoxFlag_InternalDrawHotEffects)
     {
         tint = Vec4F32_Lerp(tint, V4(1.0f, 1.0f, 1.0f, tint.a), box->hot_t * 0.10f);
     }
-    if(box->flags & UI_BoxFlag_DrawActiveEffects)
+    if(box->flags & UI_BoxFlag_InternalDrawActiveEffects)
     {
         tint = Vec4F32_Lerp(tint, V4(0.0f, 0.0f, 0.0f, tint.a), box->active_t * 0.25f);
     }
@@ -3314,7 +3473,7 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
     Rng2F32 rect = box->rect;
     Rng2F32 child_clip = clip;
 
-    if(box->flags & UI_BoxFlag_Clip)
+    if(box->flags & UI_BoxFlag_InternalClip)
     {
         child_clip = Rng2F32_Intersect(clip, rect);
     }
@@ -3330,18 +3489,18 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
     Vec4F32 bg = box->background.has_color
                      ? box->background.color
                      : V4(0.0f, 0.0f, 0.0f, 0.0f);
-    if(box->flags & UI_BoxFlag_DrawHotEffects)
+    if(box->flags & UI_BoxFlag_InternalDrawHotEffects)
     {
         bg = Vec4F32_Lerp(bg, V4(1.0f, 1.0f, 1.0f, bg.a), box->hot_t * 0.10f);
     }
-    if(box->flags & UI_BoxFlag_DrawActiveEffects)
+    if(box->flags & UI_BoxFlag_InternalDrawActiveEffects)
     {
         bg = Vec4F32_Lerp(bg, V4(0.0f, 0.0f, 0.0f, bg.a), box->active_t * 0.25f);
     }
     bg = UI_ColorOpacity(bg, box->opacity);
 
     //- drop shadow (outside the box's own clip, but inside the parent's)
-    if(box->flags & UI_BoxFlag_DrawDropShadow)
+    if(box->flags & UI_BoxFlag_InternalDrawDropShadow)
     {
         R_SetClip(dl, clip);
         Vec4F32 shadow_color = UI_ColorOpacity(V4(0.0f, 0.0f, 0.0f, box->shadow_alpha), box->opacity);
@@ -3352,7 +3511,7 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
     R_SetClip(dl, child_clip);
 
     //- background
-    if((box->flags & UI_BoxFlag_DrawBackground) && box->background.has_color)
+    if((box->flags & UI_BoxFlag_InternalDrawBackground) && box->background.has_color)
     {
         if(box->corner_radius > 0.0f)
         {
@@ -3365,7 +3524,7 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
     }
 
     //- image (icons, nine-slice panels, sprites, box background images)
-    if((box->flags & UI_BoxFlag_DrawImage) && box->background.has_image)
+    if((box->flags & UI_BoxFlag_InternalDrawImage) && box->background.has_image)
     {
         UI_DrawImageBox(dl, box, rect, child_clip);
     }
@@ -3379,7 +3538,7 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
     }
 
     //- scrollbar thumb (drawn from the parent's current scroll state)
-    if(box->flags & UI_BoxFlag_Scrollbar)
+    if(box->flags & UI_BoxFlag_InternalScrollbar)
     {
         UI_ScrollbarThumbDraw(dl, box);
     }
@@ -3414,22 +3573,48 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
         R_PushRect(dl, inner, UI_ColorOpacity(g_ui_accent, box->opacity));
     }
 
-    //- border
-    if(box->flags & UI_BoxFlag_DrawBorder)
+    //- border (per-side widths, uniform color; mixed widths + radius are
+    //  drawn square until the renderer gets a rounded per-side primitive)
+    if(box->flags & UI_BoxFlag_InternalDrawBorder)
     {
         Vec4F32 border = UI_ColorOpacity(box->border_color, box->opacity);
-        if(box->corner_radius > 0.0f)
+        UI_Insets bw = box->border_width;
+        if(!UI_InsetsHasPositive(bw))
         {
-            R_PushRoundRectOutline(dl, rect, box->corner_radius, 1.0f, border);
+            bw = UI_PaddingAll(1.0f);
+        }
+
+        B32 uniform = bw.l == bw.t && bw.t == bw.r && bw.r == bw.b;
+        if(uniform && box->corner_radius > 0.0f)
+        {
+            R_PushRoundRectOutline(dl, rect, box->corner_radius, bw.l, border);
         }
         else
         {
             F32 w = Rng2F32_Width(rect);
             F32 h = Rng2F32_Height(rect);
-            R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p0.y, w, 1.0f), border);
-            R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p1.y - 1.0f, w, 1.0f), border);
-            R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p0.y, 1.0f, h), border);
-            R_PushRect(dl, Rng2F32_FromXYWH(rect.p1.x - 1.0f, rect.p0.y, 1.0f, h), border);
+
+            if(bw.t > 0.0f)
+            {
+                R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p0.y, w, Min(bw.t, h)), border);
+            }
+            if(bw.b > 0.0f)
+            {
+                R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, Max(rect.p0.y, rect.p1.y - bw.b), w,
+                                               Min(bw.b, h)), border);
+            }
+
+            F32 mid_y = rect.p0.y + Min(bw.t, h);
+            F32 mid_h = Max(0.0f, h - bw.t - bw.b);
+            if(bw.l > 0.0f && mid_h > 0.0f)
+            {
+                R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, mid_y, Min(bw.l, w), mid_h), border);
+            }
+            if(bw.r > 0.0f && mid_h > 0.0f)
+            {
+                R_PushRect(dl, Rng2F32_FromXYWH(Max(rect.p0.x, rect.p1.x - bw.r), mid_y,
+                                               Min(bw.r, w), mid_h), border);
+            }
         }
     }
 
@@ -3474,7 +3659,7 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
     }
 
     //- text
-    if(box->flags & UI_BoxFlag_DrawText)
+    if(box->flags & UI_BoxFlag_InternalDrawText)
     {
         if((box->flags & UI_BoxFlag_TextInput) && box->font)
         {
@@ -3580,18 +3765,18 @@ UI_DebugDump(void)
 function UI_Signal
 UI_Button(String8 label)
 {
-    UI_SetNextPrefSize(Axis2_X, UI_TextContent(0.0f, 0.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.5f, 0.0f));
+    UI_SetNextWidth(UI_TextContent(0.0f, 0.0f));
+    UI_SetNextHeight(UI_EmSize(1.5f, 0.0f));
     UI_SetNextPad(UI_Em(0.45f));
 
     UI_Box *box = UI_BoxMake(UI_BoxFlag_Clickable |
                              UI_BoxFlag_Focusable |
-                             UI_BoxFlag_DrawBackground |
-                             UI_BoxFlag_DrawBorder |
-                             UI_BoxFlag_DrawText |
-                             UI_BoxFlag_DrawHotEffects |
-                             UI_BoxFlag_DrawActiveEffects |
-                             UI_BoxFlag_TextCenter,
+                             UI_BoxFlag_InternalDrawBackground |
+                             UI_BoxFlag_InternalDrawBorder |
+                             UI_BoxFlag_InternalDrawText |
+                             UI_BoxFlag_InternalDrawHotEffects |
+                             UI_BoxFlag_InternalDrawActiveEffects |
+                             UI_BoxFlag_InternalTextCenter,
                              label);
 
     return UI_SignalFromBox(box);
@@ -3600,28 +3785,28 @@ UI_Button(String8 label)
 function UI_Signal
 UI_Text(String8 text)
 {
-    UI_Box *box = UI_BoxMake(UI_BoxFlag_DrawText, text);
+    UI_Box *box = UI_BoxMake(UI_BoxFlag_InternalDrawText, text);
     return UI_SignalFromBox(box);
 }
 
 function UI_Signal
 UI_Spacer(F32 width, F32 height)
 {
-    UI_SetNextPrefSize(Axis2_X, UI_Px(width, 0.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(height, 0.0f));
+    UI_SetNextWidth(UI_Px(width, 0.0f));
+    UI_SetNextHeight(UI_Px(height, 0.0f));
     UI_SetNextPad(0.0f);
     UI_Box *box = UI_BoxMake(0, S(""));
     return UI_SignalFromBox(box);
 }
 
-// Generic textured image. Use UI_SetNextPrefSize/UI_SetNextImage before calling
+// Generic textured image. Use UI_SetNextWidth/UI_SetNextHeight/UI_SetNextImage before calling
 // it if the box needs a specific size or a nine-slice/tint.
 function UI_Signal
 UI_ImageBox(R_Texture *texture, Rng2F32 uv, UI_ImageFit fit)
 {
     UI_SetNextImage(UI_ImageMake(texture, uv, V4(1.0f, 1.0f, 1.0f, 1.0f), fit));
     UI_SetNextPad(0.0f);
-    UI_Box *box = UI_BoxMake(UI_BoxFlag_DrawImage, S(""));
+    UI_Box *box = UI_BoxMake(UI_BoxFlag_InternalDrawImage, S(""));
     return UI_SignalFromBox(box);
 }
 
@@ -3630,13 +3815,13 @@ UI_Checkbox(B32 *value, String8 label)
 {
     Assertion(value != null);
 
-    UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.3f, 1.0f));
+    UI_SetNextHeight(UI_EmSize(1.3f, 1.0f));
     UI_SetNextPad(0.0f);
 
     UI_Box *row = UI_BoxMake(UI_BoxFlag_Clickable |
                              UI_BoxFlag_Focusable |
-                             UI_BoxFlag_LayoutRow |
-                             UI_BoxFlag_DrawHotEffects,
+                             UI_BoxFlag_InternalLayoutRow |
+                             UI_BoxFlag_InternalDrawHotEffects,
                              S(""));
     UI_Signal sig = UI_SignalFromBox(row);
 
@@ -3647,22 +3832,22 @@ UI_Checkbox(B32 *value, String8 label)
 
     UI_PushParent(row);
     {
-        UI_SetNextPrefSize(Axis2_X, UI_EmSize(0.8f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_EmSize(0.8f, 1.0f));
+        UI_SetNextWidth(UI_EmSize(0.8f, 1.0f));
+        UI_SetNextHeight(UI_EmSize(0.8f, 1.0f));
         UI_SetNextFlags(UI_BoxFlag_FloatingY);
         UI_SetNextFixedPos(V2(0.0f, UI_Em(0.25f)));
         UI_SetNextPad(0.0f);
 
-        UI_Box *mark = UI_BoxMake(UI_BoxFlag_DrawBackground |
-                                  UI_BoxFlag_DrawBorder |
+        UI_Box *mark = UI_BoxMake(UI_BoxFlag_InternalDrawBackground |
+                                  UI_BoxFlag_InternalDrawBorder |
                                   UI_BoxFlag_CheckMark,
                                   S("##check"));
         mark->value = (value && *value) ? 1.0f : 0.0f;
         mark->padding = UI_PaddingAll(0.0f);
 
-        UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.3f, 1.0f));
+        UI_SetNextHeight(UI_EmSize(1.3f, 1.0f));
         UI_SetNextPad(UI_Em(0.3f));
-        UI_BoxMake(UI_BoxFlag_DrawText | UI_BoxFlag_TextCenter, label);
+        UI_BoxMake(UI_BoxFlag_InternalDrawText | UI_BoxFlag_InternalTextCenter, label);
     }
     UI_PopParent();
 
@@ -3674,17 +3859,17 @@ UI_Slider(F32 *value, F32 vmin, F32 vmax, String8 label)
 {
     Assertion(value != null);
 
-    UI_SetNextPrefSize(Axis2_X, UI_EmSize(8.0f, 0.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.1f, 0.0f));
+    UI_SetNextWidth(UI_EmSize(8.0f, 0.0f));
+    UI_SetNextHeight(UI_EmSize(1.1f, 0.0f));
     UI_SetNextPad(0.0f);
 
     UI_Box *box = UI_BoxMake(UI_BoxFlag_Clickable |
                              UI_BoxFlag_Focusable |
-                             UI_BoxFlag_DrawBackground |
-                             UI_BoxFlag_DrawBorder |
+                             UI_BoxFlag_InternalDrawBackground |
+                             UI_BoxFlag_InternalDrawBorder |
                              UI_BoxFlag_Slider |
-                             UI_BoxFlag_DrawHotEffects |
-                             UI_BoxFlag_DrawActiveEffects,
+                             UI_BoxFlag_InternalDrawHotEffects |
+                             UI_BoxFlag_InternalDrawActiveEffects,
                              label);
 
     UI_Signal sig = UI_SignalFromBox(box);
@@ -3901,14 +4086,15 @@ UI_TextLineIndex(String8 text, USize at)
 function F32
 UI_TextBoxTop(UI_Box *box, Rng2F32 rect, Font *font, B32 multiline, U32 line_count)
 {
+    UI_Insets inset = UI_ContentInset(box);
     if(multiline)
     {
-        return rect.p0.y + box->padding.t - Floor(box->text_scroll_y);
+        return rect.p0.y + inset.t - Floor(box->text_scroll_y);
     }
 
     F32 visual_height = (font->ascent - font->descent) + (F32)(line_count - 1) * font->line_height;
-    F32 content_top = rect.p0.y + box->padding.t;
-    F32 content_height = Rng2F32_Height(rect) - box->padding.t - box->padding.b;
+    F32 content_top = rect.p0.y + inset.t;
+    F32 content_height = Rng2F32_Height(rect) - inset.t - inset.b;
     return Floor(content_top + (content_height - visual_height) * 0.5f);
 }
 
@@ -3936,7 +4122,8 @@ UI_TextIndexFromPos(UI_Box *box, UI_TextEdit *edit, Font *font, Vec2F32 mouse, B
 
     F32 text_top = UI_TextBoxTop(box, box->rect, font, multiline, UI_TextLineCount(text));
 
-    F32 local_x = mouse.x - (box->rect.p0.x + box->padding.l) + box->text_scroll_x;
+    UI_Insets inset = UI_ContentInset(box);
+    F32 local_x = mouse.x - (box->rect.p0.x + inset.l) + box->text_scroll_x;
     F32 local_y = mouse.y - text_top;
 
     S32 line = (S32)Floor(local_y / font->line_height);
@@ -4290,18 +4477,18 @@ UI_TextInput(UI_Key key, UI_TextEdit *edit, UI_BoxFlags extra_flags, UI_Size wid
         UI_TextEditInit(ui->arena, edit, 1024, String8{});
     }
 
-    UI_SetNextPrefSize(Axis2_X, width);
-    UI_SetNextPrefSize(Axis2_Y, height);
+    UI_SetNextWidth(width);
+    UI_SetNextHeight(height);
     UI_SetNextPad(UI_Em(0.3f));
     UI_SetNextBg(V4(0.055f, 0.065f, 0.085f, 1.0f));
 
     UI_Box *box = UI_BoxMakeFromKey(UI_BoxFlag_Clickable |
                                     UI_BoxFlag_Focusable |
                                     UI_BoxFlag_TextInput |
-                                    UI_BoxFlag_DrawBackground |
-                                    UI_BoxFlag_DrawBorder |
-                                    UI_BoxFlag_Clip |
-                                    UI_BoxFlag_DrawText |
+                                    UI_BoxFlag_InternalDrawBackground |
+                                    UI_BoxFlag_InternalDrawBorder |
+                                    UI_BoxFlag_InternalClip |
+                                    UI_BoxFlag_InternalDrawText |
                                     extra_flags,
                                     key);
     box->string = String8Buffer_View(&edit->text);
@@ -4761,19 +4948,19 @@ UI_ColorPicker(UI_Key key, UI_ColorPickerState *state, Vec4F32 *color, B8 with_a
         state->last_color = *color;
     }
 
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+    UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
     UI_SetNextPad(0.0f);
     UI_SetNextGap(UI_Em(0.45f));
     UI_Box *root = UI_BoxMakeFromKey(0, key);
     UI_PushParent(root);
     {
         //- saturation / value square
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_EmSize(7.5f, 1.0f));
+        UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+        UI_SetNextHeight(UI_EmSize(7.5f, 1.0f));
         UI_SetNextPad(0.0f);
         UI_Box *sv = UI_BoxMake(UI_BoxFlag_Clickable |
                                 UI_BoxFlag_Focusable |
-                                UI_BoxFlag_Clip,
+                                UI_BoxFlag_InternalClip,
                                 S("###sv"));
         sv->custom_draw = UI_ColorPickerDrawSV;
         sv->custom_draw_user = state;
@@ -4828,12 +5015,12 @@ UI_ColorPicker(UI_Key key, UI_ColorPickerState *state, Vec4F32 *color, B8 with_a
         }
 
         //- hue bar
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.15f, 1.0f));
+        UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+        UI_SetNextHeight(UI_EmSize(1.15f, 1.0f));
         UI_SetNextPad(0.0f);
         UI_Box *hue = UI_BoxMake(UI_BoxFlag_Clickable |
                                  UI_BoxFlag_Focusable |
-                                 UI_BoxFlag_Clip,
+                                 UI_BoxFlag_InternalClip,
                                  S("###hue"));
         hue->custom_draw = UI_ColorPickerDrawHue;
         hue->custom_draw_user = state;
@@ -4866,12 +5053,12 @@ UI_ColorPicker(UI_Key key, UI_ColorPickerState *state, Vec4F32 *color, B8 with_a
         //- alpha bar
         if(with_alpha)
         {
-            UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.15f, 1.0f));
+            UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+            UI_SetNextHeight(UI_EmSize(1.15f, 1.0f));
             UI_SetNextPad(0.0f);
             UI_Box *alpha = UI_BoxMake(UI_BoxFlag_Clickable |
                                        UI_BoxFlag_Focusable |
-                                       UI_BoxFlag_Clip,
+                                       UI_BoxFlag_InternalClip,
                                        S("###alpha"));
             alpha->custom_draw = UI_ColorPickerDrawAlpha;
             alpha->custom_draw_user = color;
@@ -4897,17 +5084,17 @@ UI_ColorPicker(UI_Key key, UI_ColorPickerState *state, Vec4F32 *color, B8 with_a
         }
 
         //- preview swatch + hex field
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.8f, 1.0f));
+        UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+        UI_SetNextHeight(UI_EmSize(1.8f, 1.0f));
         UI_SetNextPad(0.0f);
         UI_SetNextGap(UI_Em(0.4f));
-        UI_Box *hex_row = UI_BoxMake(UI_BoxFlag_LayoutRow, S("###hex_row"));
+        UI_Box *hex_row = UI_BoxMake(UI_BoxFlag_InternalLayoutRow, S("###hex_row"));
         UI_PushParent(hex_row);
         {
-            UI_SetNextPrefSize(Axis2_X, UI_EmSize(2.4f, 1.0f));
-            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.8f, 1.0f));
+            UI_SetNextWidth(UI_EmSize(2.4f, 1.0f));
+            UI_SetNextHeight(UI_EmSize(1.8f, 1.0f));
             UI_SetNextPad(0.0f);
-            UI_Box *swatch = UI_BoxMake(UI_BoxFlag_Clip, S("###swatch"));
+            UI_Box *swatch = UI_BoxMake(UI_BoxFlag_InternalClip, S("###swatch"));
             swatch->custom_draw = UI_ColorPickerDrawSwatch;
             swatch->custom_draw_user = color;
 
@@ -5310,22 +5497,22 @@ UI_CanvasScrollbar(UI_Key key, UI_CanvasState *state, Axis2 axis,
     attach.offset = V2(0.0f, 0.0f);
     attach.to_viewport = false;
 
-    UI_SetNextFlags(UI_BoxFlag_Floating | UI_BoxFlag_Clip);
+    UI_SetNextFlags(UI_BoxFlag_Floating | UI_BoxFlag_InternalClip);
     UI_SetNextAttach(attach);
     UI_SetNextPad(0.0f);
 
     if(axis == Axis2_X)
     {
-        UI_SetNextPrefSize(Axis2_X, UI_Px(Max(1.0f, view_w - thickness), 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Px(thickness, 1.0f));
+        UI_SetNextWidth(UI_Px(Max(1.0f, view_w - thickness), 1.0f));
+        UI_SetNextHeight(UI_Px(thickness, 1.0f));
     }
     else
     {
-        UI_SetNextPrefSize(Axis2_X, UI_Px(thickness, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Px(Max(1.0f, view_h - thickness), 1.0f));
+        UI_SetNextWidth(UI_Px(thickness, 1.0f));
+        UI_SetNextHeight(UI_Px(Max(1.0f, view_h - thickness), 1.0f));
     }
 
-    UI_Box *bar = UI_BoxMakeFromKey(UI_BoxFlag_Clickable | UI_BoxFlag_Clip, key);
+    UI_Box *bar = UI_BoxMakeFromKey(UI_BoxFlag_Clickable | UI_BoxFlag_InternalClip, key);
     bar->custom_draw = axis == Axis2_X ? UI_CanvasDrawScrollX : UI_CanvasDrawScrollY;
     bar->custom_draw_user = state;
 
@@ -5436,18 +5623,18 @@ UI_Canvas(UI_Key key, UI_CanvasState *state, UI_CanvasOpt opt,
     state->draw = draw;
     state->draw_user = user;
 
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
+    UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+    UI_SetNextHeight(UI_Pct(1.0f, 1.0f));
     UI_SetNextPad(0.0f);
-    UI_Box *root = UI_BoxMakeFromKey(UI_BoxFlag_Clip, key);
+    UI_Box *root = UI_BoxMakeFromKey(UI_BoxFlag_InternalClip, key);
     UI_PushParent(root);
     {
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
+        UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+        UI_SetNextHeight(UI_Pct(1.0f, 1.0f));
         UI_SetNextPad(0.0f);
         UI_Box *viewport = UI_BoxMake(UI_BoxFlag_Clickable |
                                       UI_BoxFlag_Focusable |
-                                      UI_BoxFlag_Clip,
+                                      UI_BoxFlag_InternalClip,
                                       S("###viewport"));
         viewport->custom_draw = UI_CanvasDrawInternal;
         viewport->custom_draw_user = state;
@@ -5564,15 +5751,15 @@ UI_Canvas(UI_Key key, UI_CanvasState *state, UI_CanvasOpt opt,
             attach.to_viewport = false;
 
             UI_SetNextFlags(UI_BoxFlag_Floating |
-                            UI_BoxFlag_DrawBackground |
-                            UI_BoxFlag_DrawBorder);
+                            UI_BoxFlag_InternalDrawBackground |
+                            UI_BoxFlag_InternalDrawBorder);
             UI_SetNextAttach(attach);
             UI_SetNextPad(UI_Em(0.25f));
             UI_SetNextGap(UI_Em(0.25f));
             UI_SetNextBg(V4(0.045f, 0.055f, 0.075f, 0.88f));
             UI_SetNextBorderColor(V4(0.30f, 0.34f, 0.40f, 0.90f));
 
-            UI_Box *controls = UI_BoxMake(UI_BoxFlag_LayoutRow, S("###zoom_controls"));
+            UI_Box *controls = UI_BoxMake(UI_BoxFlag_InternalLayoutRow, S("###zoom_controls"));
             UI_PushParent(controls);
             {
                 UI_Signal minus_sig = UI_Button(S("-"));
@@ -5599,10 +5786,10 @@ UI_Canvas(UI_Key key, UI_CanvasState *state, UI_CanvasOpt opt,
                     g_ui.focus_key = viewport->key;
                 }
 
-                UI_SetNextPrefSize(Axis2_X, UI_EmSize(4.0f, 0.0f));
-                UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.5f, 0.0f));
+                UI_SetNextWidth(UI_EmSize(4.0f, 0.0f));
+                UI_SetNextHeight(UI_EmSize(1.5f, 0.0f));
                 UI_SetNextPad(0.0f);
-                UI_BoxMake(UI_BoxFlag_DrawText | UI_BoxFlag_TextCenter,
+                UI_BoxMake(UI_BoxFlag_InternalDrawText | UI_BoxFlag_InternalTextCenter,
                            String8_Format(g_ui.frame_arena, "%d%%",
                                            (S32)(state->zoom * 100.0f + 0.5f)));
             }
@@ -5664,17 +5851,18 @@ UI_TextBoxDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, Font *fo
 {
     String8 text = box->string;
     F32 line_height = font->line_height;
-    F32 text_width = Max(0.0f, Rng2F32_Width(rect) - box->padding.l - box->padding.r);
-    F32 text_height = Max(0.0f, Rng2F32_Height(rect) - box->padding.t - box->padding.b);
+    UI_Insets inset = UI_ContentInset(box);
+    F32 text_width = Max(0.0f, Rng2F32_Width(rect) - inset.l - inset.r);
+    F32 text_height = Max(0.0f, Rng2F32_Height(rect) - inset.t - inset.b);
 
     if(text_height < line_height) text_height = line_height;
 
     B32 multiline = (box->flags & UI_BoxFlag_TextMultiline) != 0;
 
     // the box's own content must be clipped to the box (inputs must not spill
-    // text over their own borders; keep 1px so the border stays visible).
-    Rng2F32 inner = Rng2F32_Make(V2(rect.p0.x + 1.0f, rect.p0.y + 1.0f),
-                                V2(rect.p1.x - 1.0f, rect.p1.y - 1.0f));
+    // text over their own borders).
+    Rng2F32 inner = Rng2F32_Make(V2(rect.p0.x + box->border_width.l, rect.p0.y + box->border_width.t),
+                                V2(rect.p1.x - box->border_width.r, rect.p1.y - box->border_width.b));
     R_SetClip(dl, Rng2F32_Intersect(clip, inner));
 
     //- caret position, in unscrolled text space
@@ -5710,7 +5898,7 @@ UI_TextBoxDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, Font *fo
         box->text_scroll_x = Clamp(0.0f, box->text_scroll_x, max_scroll);
     }
 
-    F32 origin_x = rect.p0.x + box->padding.l - Floor(box->text_scroll_x);
+    F32 origin_x = rect.p0.x + inset.l - Floor(box->text_scroll_x);
     F32 text_top = UI_TextBoxTop(box, rect, font, multiline, UI_TextLineCount(text));
 
     //- selection background, line by line
@@ -5803,10 +5991,11 @@ UI_TextLabelDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Font *font)
 
     F32 visual_height = ((font->ascent - font->descent) + (F32)(line_count - 1) * font->line_height) * scale;
 
-    // content box = rect minus the per-side padding.
-    Rng2F32 content = Rng2F32_Make(V2(rect.p0.x + box->padding.l, rect.p0.y + box->padding.t),
-                                  V2(Max(rect.p0.x + box->padding.l, rect.p1.x - box->padding.r),
-                                     Max(rect.p0.y + box->padding.t, rect.p1.y - box->padding.b)));
+    // content box = rect minus border and per-side padding.
+    UI_Insets inset = UI_ContentInset(box);
+    Rng2F32 content = Rng2F32_Make(V2(rect.p0.x + inset.l, rect.p0.y + inset.t),
+                                  V2(Max(rect.p0.x + inset.l, rect.p1.x - inset.r),
+                                     Max(rect.p0.y + inset.t, rect.p1.y - inset.b)));
 
     // available width inside the padding (plus 1px of slack so that rounding
     // never truncates text that exactly fits); text wider than that is cut
@@ -5833,7 +6022,7 @@ UI_TextLabelDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Font *font)
 
     F32 baseline = content.p0.y + (Rng2F32_Height(content) - visual_height) * valign + font->ascent * scale;
     Vec4F32 base_text = box->text_color;
-    if(box->flags & UI_BoxFlag_DrawHotEffects)
+    if(box->flags & UI_BoxFlag_InternalDrawHotEffects)
     {
         base_text = Vec4F32_Lerp(base_text, V4(1.0f, 1.0f, 1.0f, base_text.a), box->hot_t * 0.22f);
     }
@@ -5889,10 +6078,10 @@ UI_PopupBegin(UI_Key key, Vec2F32 anchor_position)
 
     UI_SetNextFlags(UI_BoxFlag_Floating |
                     UI_BoxFlag_KeepOnScreen |
-                    UI_BoxFlag_DrawBackground |
-                    UI_BoxFlag_DrawBorder |
-                    UI_BoxFlag_DrawDropShadow |
-                    UI_BoxFlag_Clip);
+                    UI_BoxFlag_InternalDrawBackground |
+                    UI_BoxFlag_InternalDrawBorder |
+                    UI_BoxFlag_InternalDrawDropShadow |
+                    UI_BoxFlag_InternalClip);
     UI_SetNextFixedPos(anchor_position);
     UI_SetNextPad(0.0f);
     UI_SetNextBg(V4(0.080f, 0.090f, 0.110f, 1.0f));
@@ -5949,10 +6138,10 @@ UI_TooltipBegin(void)
 
     UI_SetNextFlags(UI_BoxFlag_Floating |
                     UI_BoxFlag_KeepOnScreen |
-                    UI_BoxFlag_DrawBackground |
-                    UI_BoxFlag_DrawBorder |
-                    UI_BoxFlag_DrawDropShadow |
-                    UI_BoxFlag_Clip);
+                    UI_BoxFlag_InternalDrawBackground |
+                    UI_BoxFlag_InternalDrawBorder |
+                    UI_BoxFlag_InternalDrawDropShadow |
+                    UI_BoxFlag_InternalClip);
     UI_SetNextFixedPos(V2(ui->input.mouse.x + UI_Em(0.8f), ui->input.mouse.y + UI_Em(1.0f)));
     UI_SetNextPad(UI_Em(0.3f));
     UI_SetNextBg(V4(0.055f, 0.065f, 0.085f, 0.98f));
@@ -6017,10 +6206,10 @@ UI_MenuPanelMake(UI_Key key, Vec2F32 at, F32 width)
 
     UI_SetNextFlags(UI_BoxFlag_Floating |
                     UI_BoxFlag_KeepOnScreen |
-                    UI_BoxFlag_DrawBackground |
-                    UI_BoxFlag_DrawBorder |
-                    UI_BoxFlag_DrawDropShadow |
-                    UI_BoxFlag_Clip);
+                    UI_BoxFlag_InternalDrawBackground |
+                    UI_BoxFlag_InternalDrawBorder |
+                    UI_BoxFlag_InternalDrawDropShadow |
+                    UI_BoxFlag_InternalClip);
     UI_SetNextFixedPos(at);
     UI_SetNextPad(UI_Em(0.25f));
     UI_SetNextBg(V4(0.080f, 0.090f, 0.110f, 1.0f));
@@ -6047,12 +6236,12 @@ UI_MenuRightLabel(String8 text)
 
     UI_SetNextFlags(UI_BoxFlag_Floating);
     UI_SetNextFixedPos(V2(0.0f, 0.0f));
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(UI_MENU_ITEM_HEIGHT, 1.0f));
+    UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+    UI_SetNextHeight(UI_Px(UI_MENU_ITEM_HEIGHT, 1.0f));
     UI_SetNextPad(UI_Em(0.4f));
     UI_SetNextTextColor(V4(0.55f, 0.60f, 0.68f, 1.0f));
 
-    UI_BoxMake(UI_BoxFlag_DrawText | UI_BoxFlag_TextRight, key);
+    UI_BoxMake(UI_BoxFlag_InternalDrawText | UI_BoxFlag_InternalTextRight, key);
 }
 
 function B32
@@ -6106,13 +6295,13 @@ UI_MenuItem(String8 label, B8 enabled, String8 shortcut)
 
     Assertion(ui->menu_panel != null);
 
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(UI_MENU_ITEM_HEIGHT, 1.0f));
+    UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+    UI_SetNextHeight(UI_Px(UI_MENU_ITEM_HEIGHT, 1.0f));
     UI_SetNextPad(UI_Em(0.4f));
     UI_SetNextCornerRadius(4.0f);
     UI_SetNextBg(V4(0.110f, 0.120f, 0.145f, 1.0f));
 
-    UI_BoxFlags flags = UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects;
+    UI_BoxFlags flags = UI_BoxFlag_InternalDrawBackground | UI_BoxFlag_InternalDrawText | UI_BoxFlag_InternalDrawHotEffects;
     if(enabled)
     {
         flags |= UI_BoxFlag_Clickable;
@@ -6147,12 +6336,12 @@ UI_MenuItem(String8 label, B8 enabled, String8 shortcut)
 function void
 UI_MenuSeparator(void)
 {
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(1.0f, 1.0f));
+    UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+    UI_SetNextHeight(UI_Px(1.0f, 1.0f));
     UI_SetNextPad(0.0f);
     UI_SetNextBg(V4(0.20f, 0.22f, 0.26f, 1.0f));
 
-    UI_BoxMake(UI_BoxFlag_DrawBackground, S(""));
+    UI_BoxMake(UI_BoxFlag_InternalDrawBackground, S(""));
 }
 
 // returns true while the submenu is open; caller must call UI_MenuSubmenuEnd.
@@ -6166,16 +6355,16 @@ UI_MenuSubmenuBegin(String8 label)
     String8 item_key = String8_Format(ui->frame_arena, "%.*s##submenu",
                                             (int)label.len, (char *)label.data);
 
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(UI_MENU_ITEM_HEIGHT, 1.0f));
+    UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+    UI_SetNextHeight(UI_Px(UI_MENU_ITEM_HEIGHT, 1.0f));
     UI_SetNextPad(UI_Em(0.4f));
     UI_SetNextCornerRadius(4.0f);
     UI_SetNextBg(V4(0.110f, 0.120f, 0.145f, 1.0f));
 
     UI_Box *item = UI_BoxMake(UI_BoxFlag_Clickable |
-                              UI_BoxFlag_DrawBackground |
-                              UI_BoxFlag_DrawText |
-                              UI_BoxFlag_DrawHotEffects,
+                              UI_BoxFlag_InternalDrawBackground |
+                              UI_BoxFlag_InternalDrawText |
+                              UI_BoxFlag_InternalDrawHotEffects,
                               item_key);
 
     UI_PushParent(item);
@@ -6283,14 +6472,14 @@ UI_TableBegin(UI_Key key, UI_Table *table, F32 height, U32 *out_first_row, U32 *
     }
 
     //- container
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(height, 1.0f));
+    UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+    UI_SetNextHeight(UI_Px(height, 1.0f));
     UI_SetNextPad(0.0f);
     UI_SetNextBg(V4(0.075f, 0.085f, 0.105f, 1.0f));
 
-    UI_Box *container = UI_BoxMakeFromKey(UI_BoxFlag_Clip |
-                                          UI_BoxFlag_DrawBackground |
-                                          UI_BoxFlag_DrawBorder,
+    UI_Box *container = UI_BoxMakeFromKey(UI_BoxFlag_InternalClip |
+                                          UI_BoxFlag_InternalDrawBackground |
+                                          UI_BoxFlag_InternalDrawBorder,
                                           UI_KeyFromString(key, S("###table")));
     UI_PushParent(container);
     {
@@ -6299,14 +6488,14 @@ UI_TableBegin(UI_Key key, UI_Table *table, F32 height, U32 *out_first_row, U32 *
         UI_Box *prev_body = UI_BoxFromKey(body_key);
         F32 header_scroll_x = prev_body ? prev_body->view_off.x : 0.0f;
 
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Px(table->header_height, 1.0f));
+        UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+        UI_SetNextHeight(UI_Px(table->header_height, 1.0f));
         UI_SetNextPad(0.0f);
         UI_SetNextBg(V4(0.130f, 0.145f, 0.175f, 1.0f));
 
-        UI_Box *header = UI_BoxMake(UI_BoxFlag_DrawBackground |
-                                    UI_BoxFlag_LayoutRow |
-                                    UI_BoxFlag_Clip,
+        UI_Box *header = UI_BoxMake(UI_BoxFlag_InternalDrawBackground |
+                                    UI_BoxFlag_InternalLayoutRow |
+                                    UI_BoxFlag_InternalClip,
                                     S("###header"));
         header->scroll_sync_x = header_scroll_x;
         UI_PushParent(header);
@@ -6322,15 +6511,15 @@ UI_TableBegin(UI_Key key, UI_Table *table, F32 height, U32 *out_first_row, U32 *
                                                           (char *)column->label.data);
                 UI_SetNextFlags(UI_BoxFlag_FloatingX);
                 UI_SetNextFixedPos(V2(x, 0.0f));
-                UI_SetNextPrefSize(Axis2_X, UI_Px(column->width, 1.0f));
-                UI_SetNextPrefSize(Axis2_Y, UI_Px(table->header_height, 1.0f));
+                UI_SetNextWidth(UI_Px(column->width, 1.0f));
+                UI_SetNextHeight(UI_Px(table->header_height, 1.0f));
                 UI_SetNextPad(UI_Em(0.3f));
                 UI_SetNextTextColor(V4(0.78f, 0.82f, 0.88f, 1.0f));
 
-                UI_BoxFlags cell_flags = UI_BoxFlag_DrawText;
+                UI_BoxFlags cell_flags = UI_BoxFlag_InternalDrawText;
                 if(column->sortable)
                 {
-                    cell_flags |= UI_BoxFlag_Clickable | UI_BoxFlag_DrawHotEffects;
+                    cell_flags |= UI_BoxFlag_Clickable | UI_BoxFlag_InternalDrawHotEffects;
                 }
 
                 UI_Box *cell = UI_BoxMake(cell_flags, column_key);
@@ -6343,8 +6532,8 @@ UI_TableBegin(UI_Key key, UI_Table *table, F32 height, U32 *out_first_row, U32 *
                 //- resize grip on the column's right edge
                 UI_SetNextFlags(UI_BoxFlag_FloatingX);
                 UI_SetNextFixedPos(V2(x + column->width - UI_Em(0.25f), 0.0f));
-                UI_SetNextPrefSize(Axis2_X, UI_EmSize(0.25f, 1.0f));
-                UI_SetNextPrefSize(Axis2_Y, UI_Px(table->header_height, 1.0f));
+                UI_SetNextWidth(UI_EmSize(0.25f, 1.0f));
+                UI_SetNextHeight(UI_Px(table->header_height, 1.0f));
                 UI_SetNextPad(0.0f);
 
                 UI_Box *grip = UI_BoxMake(UI_BoxFlag_Clickable,
@@ -6362,16 +6551,16 @@ UI_TableBegin(UI_Key key, UI_Table *table, F32 height, U32 *out_first_row, U32 *
         UI_PopParent();
 
         //- body
-        UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Px(Max(0.0f, height - table->header_height), 1.0f));
+        UI_SetNextWidth(UI_Pct(1.0f, 1.0f));
+        UI_SetNextHeight(UI_Px(Max(0.0f, height - table->header_height), 1.0f));
         UI_SetNextPad(0.0f);
         UI_SetNextViewSize(V2(total_width, (F32)table->row_count * table->row_height));
 
-        UI_Box *body = UI_BoxMakeFromKey(UI_BoxFlag_Clip |
-                                         UI_BoxFlag_ScrollY |
-                                         UI_BoxFlag_AllowOverflowY |
-                                         UI_BoxFlag_ScrollX |
-                                         UI_BoxFlag_AllowOverflowX |
+        UI_Box *body = UI_BoxMakeFromKey(UI_BoxFlag_InternalClip |
+                                         UI_BoxFlag_InternalScrollY |
+                                         UI_BoxFlag_InternalAllowOverflowY |
+                                         UI_BoxFlag_InternalScrollX |
+                                         UI_BoxFlag_InternalAllowOverflowX |
                                          UI_BoxFlag_Focusable |
                                          UI_BoxFlag_TableBody,
                                          body_key);
@@ -6429,8 +6618,8 @@ UI_TableBegin(UI_Key key, UI_Table *table, F32 height, U32 *out_first_row, U32 *
         UI_PushParent(body);
 
         //- spacer that puts the first virtual row at its real offset
-        UI_SetNextPrefSize(Axis2_X, UI_Px(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Px((F32)first_row * table->row_height, 1.0f));
+        UI_SetNextWidth(UI_Px(1.0f, 1.0f));
+        UI_SetNextHeight(UI_Px((F32)first_row * table->row_height, 1.0f));
         UI_SetNextPad(0.0f);
         UI_BoxMake(0, S("###topspacer"));
     }
@@ -6464,17 +6653,17 @@ UI_TableRowBegin(UI_Table *table, U32 index)
         total_width += table->columns[i].width;
     }
 
-    UI_SetNextPrefSize(Axis2_X, UI_Px(total_width, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(table->row_height, 1.0f));
+    UI_SetNextWidth(UI_Px(total_width, 1.0f));
+    UI_SetNextHeight(UI_Px(table->row_height, 1.0f));
     UI_SetNextPad(0.0f);
 
     UI_Key row_key = UI_KeyFromString(table->body->key,
                                       String8_Format(ui->frame_arena, "##row_%u", index));
 
     UI_Box *row = UI_BoxMakeFromKey(UI_BoxFlag_Clickable |
-                                    UI_BoxFlag_DrawBackground |
-                                    UI_BoxFlag_DrawHotEffects |
-                                    UI_BoxFlag_LayoutRow,
+                                    UI_BoxFlag_InternalDrawBackground |
+                                    UI_BoxFlag_InternalDrawHotEffects |
+                                    UI_BoxFlag_InternalLayoutRow,
                                     row_key);
 
     // zebra background keeps long rows readable
@@ -6507,12 +6696,12 @@ UI_TableCell(UI_Table *table, U32 column, String8 text)
 
     UI_SetNextFlags(UI_BoxFlag_FloatingX);
     UI_SetNextFixedPos(V2(x, 0.0f));
-    UI_SetNextPrefSize(Axis2_X, UI_Px(table->columns[column].width, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(table->row_height, 1.0f));
+    UI_SetNextWidth(UI_Px(table->columns[column].width, 1.0f));
+    UI_SetNextHeight(UI_Px(table->row_height, 1.0f));
     UI_SetNextPad(UI_Em(0.3f));
     UI_SetNextTextColor(V4(0.82f, 0.85f, 0.90f, 1.0f));
 
-    UI_BoxMake(UI_BoxFlag_DrawText,
+    UI_BoxMake(UI_BoxFlag_InternalDrawText,
                String8_Format(ui->frame_arena, "%.*s##c%u",
                                (int)text.len, (char *)text.data, column));
 }
@@ -6596,9 +6785,11 @@ UI_TableNav(U32 *selected, U32 row_count, U32 page_size)
 #define UI_TextVAlignStyle(v) DeferLoop((UI_PushStyle(), UI_TopStyle()->text_valign = (v)), UI_PopStyle())
 #define UI_Flags(v)           DeferLoop((UI_PushStyle(), UI_TopStyle()->extra_flags |= (v)), UI_PopStyle())
 #define UI_TextAlignStyle(v)  DeferLoop((UI_PushStyle(), UI_TopStyle()->text_align = (v)), UI_PopStyle())
-#define UI_ChildLayoutAxis(v) DeferLoop((UI_PushStyle(), UI_TopStyle()->child_layout_axis = (v), UI_TopStyle()->layout = ((v) == Axis2_X ? UI_Layout_Row : UI_Layout_Column)), UI_PopStyle())
-#define UI_PrefWidth(v)       DeferLoop((UI_PushStyle(), UI_TopStyle()->pref_size[Axis2_X] = (v)), UI_PopStyle())
-#define UI_PrefHeight(v)      DeferLoop((UI_PushStyle(), UI_TopStyle()->pref_size[Axis2_Y] = (v)), UI_PopStyle())
-
-#define UI_WidthFill  UI_PrefWidth(UI_Pct(1.0f, 0.0f))
-#define UI_HeightFill UI_PrefHeight(UI_Pct(1.0f, 0.0f))
+// CSS-like scoped properties. The old UI_PrefWidth/UI_PrefHeight,
+// UI_ChildLayoutAxis and UI_WidthFill/UI_HeightFill macros live in ui_legacy.h.
+#define UI_Width(v)           DeferLoop((UI_PushStyle(), UI_TopStyle()->pref_size[Axis2_X] = (v)), UI_PopStyle())
+#define UI_Height(v)          DeferLoop((UI_PushStyle(), UI_TopStyle()->pref_size[Axis2_Y] = (v)), UI_PopStyle())
+#define UI_FlexDirectionStyle(v) DeferLoop((UI_PushStyle(), UI_TopStyle()->layout = ((v) == UI_FlexDirection_Row ? UI_Layout_Row : UI_Layout_Column), UI_TopStyle()->child_layout_axis = ((v) == UI_FlexDirection_Row ? Axis2_X : Axis2_Y)), UI_PopStyle())
+#define UI_JustifyStyle(v)    DeferLoop((UI_PushStyle(), UI_TopStyle()->justify = (v)), UI_PopStyle())
+#define UI_Border(v)          DeferLoop((UI_PushStyle(), UI_TopStyle()->border_width = UI_PaddingAll(v)), UI_PopStyle())
+#define UI_Borders(v)         DeferLoop((UI_PushStyle(), UI_TopStyle()->border_width = (v)), UI_PopStyle())

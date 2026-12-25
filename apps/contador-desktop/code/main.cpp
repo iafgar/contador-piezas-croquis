@@ -70,6 +70,7 @@
 #include "big-dog-fw\font.h"
 #include "big-dog-fw\render2d.h"
 #include "big-dog-fw\ui.h"
+#include "big-dog-fw\ui_legacy.h"
 #include "big-dog-fw\icons.h"
 #include "big-dog-fw\render_d3d11.h"
 #include "big-dog-fw\ui_theme.h"

@@ -6,7 +6,7 @@
 // trailing controls can be built between the scroll end and the strip end.
 
 #include "base.h"
-#include "ui.h"
+#include "ui_legacy.h"
 #include "ui_theme.h"
 
 typedef struct UI_TabItemOpt

@@ -3,7 +3,7 @@
 // Dark theme tokens and small reusable styled controls (PLAN.md §8.4).
 
 #include "base.h"
-#include "ui.h"
+#include "ui_legacy.h"
 
 global_var const Vec4F32 Theme_Bg     = {0.027451f, 0.047059f, 0.086275f, 1.0f}; // #070c16
 global_var const Vec4F32 Theme_Panel  = {0.043137f, 0.070588f, 0.125490f, 1.0f}; // #0b1220
@@ -258,7 +258,8 @@ Ui_CurrentParentContentWidth(F32 fallback)
         UI_Box *parent = g_ui.parent_stack[g_ui.parent_stack_top];
         if(parent)
         {
-            F32 w = Rng2F32_Width(parent->rect) - parent->padding.l - parent->padding.r;
+            F32 w = Rng2F32_Width(parent->rect) - parent->padding.l - parent->padding.r -
+                    parent->border_width.l - parent->border_width.r;
             if(w > 60.0f) return w;
         }
     }

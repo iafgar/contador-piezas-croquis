@@ -6,7 +6,7 @@
 // pixel rectangle.
 
 #include "base.h"
-#include "ui.h"
+#include "ui_legacy.h"
 #include "ui_theme.h"
 #include "ui_modal.h"
 

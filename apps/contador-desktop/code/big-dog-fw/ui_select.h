@@ -5,7 +5,7 @@
 // chosen value back; popup open/close lifecycle stays in the UI core.
 
 #include "base.h"
-#include "ui.h"
+#include "ui_legacy.h"
 #include "ui_theme.h"
 
 typedef struct UI_SelectOption

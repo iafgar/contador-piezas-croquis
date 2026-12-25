@@ -5,7 +5,7 @@
 // row. The caller owns the tree data, expansion, selection and context menus.
 
 #include "base.h"
-#include "ui.h"
+#include "ui_legacy.h"
 #include "ui_theme.h"
 
 // Hover/pressed overlay for tree rows. Rows without selection have a fully
