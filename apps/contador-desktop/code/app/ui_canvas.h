@@ -492,27 +492,23 @@ UiCanvas_BuildToolbar(App *app, Doc *doc, Croquis *croquis, AppUiAction *action)
                              S("###canvas_toolbar"));
     UI_Parent(bar)
     {
-        B8 select_active = doc->ui.tool == Tool_Select;
         UI_SetNextHoverText(S("Seleccionar y editar vértices (V)"));
-        UI_Signal sel = select_active
-                            ? Ui_SmallButton(String8_Format(g_ui.frame_arena, "%s##tool_select",
-                                                            compact ? "V" : "Seleccionar (V)"),
-                                             Theme_Alpha(Theme_Accent, 0.18f),
-                                             Theme_Alpha(Theme_Accent, 0.70f), Theme_Accent, false)
-                            : Ui_SmallButtonGhost(String8_Format(g_ui.frame_arena, "%s##tool_select",
-                                                                 compact ? "V" : "Seleccionar (V)"), false);
-        if(UI_SigClicked(sel)) { action->kind = AppAction_SetTool; action->id = (U64)Tool_Select; }
+        String8 select_label = String8_Format(g_ui.frame_arena, "%s##tool_select",
+                                              compact ? "V" : "Seleccionar (V)");
+        if(UI_SigClicked(Ui_SmallButtonToggle(select_label, doc->ui.tool == Tool_Select, false)))
+        {
+            action->kind = AppAction_SetTool;
+            action->id = (U64)Tool_Select;
+        }
 
-        B8 poly_active = doc->ui.tool == Tool_Polygon;
         UI_SetNextHoverText(S("Dibujar polígono de pieza (P)"));
-        UI_Signal poly = poly_active
-                             ? Ui_SmallButton(String8_Format(g_ui.frame_arena, "%s##tool_polygon",
-                                                             compact ? "P" : "Pieza (P)"),
-                                              Theme_Alpha(Theme_Accent, 0.18f),
-                                              Theme_Alpha(Theme_Accent, 0.70f), Theme_Accent, false)
-                             : Ui_SmallButtonGhost(String8_Format(g_ui.frame_arena, "%s##tool_polygon",
-                                                                  compact ? "P" : "Pieza (P)"), false);
-        if(UI_SigClicked(poly)) { action->kind = AppAction_SetTool; action->id = (U64)Tool_Polygon; }
+        String8 polygon_label = String8_Format(g_ui.frame_arena, "%s##tool_polygon",
+                                               compact ? "P" : "Pieza (P)");
+        if(UI_SigClicked(Ui_SmallButtonToggle(polygon_label, doc->ui.tool == Tool_Polygon, false)))
+        {
+            action->kind = AppAction_SetTool;
+            action->id = (U64)Tool_Polygon;
+        }
 
         UI_SetNextPrefSize(Axis2_X, UI_Px(1.0f, 0.0f));
         UI_SetNextPrefSize(Axis2_Y, UI_Px(18.0f, 0.0f));

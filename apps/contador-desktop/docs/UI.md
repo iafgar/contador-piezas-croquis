@@ -583,8 +583,18 @@ Secciones del archivo, en orden:
 Headers incluidos desde `main.cpp` después de `ui.h` (todos agnósticos de la app):
 
 - `ui_theme.h`: paleta oscura (`Theme_*`), `Theme_Alpha`, botones y botones chicos
-  (`Theme_Button*`, `Ui_SmallButton*`), `Ui_HeaderText`/`Ui_SectionLabel`, `Ui_HintText`,
-  `Ui_WrappedText`, `Ui_AlertBox`, `UI_ImagePanel`, `UI_KeyFromCString`.
+  (`Theme_Button*`, `Ui_SmallButton*`, variantes `*Toggle`), `Ui_HeaderText`/
+  `Ui_SectionLabel`, `Ui_HintText`, `Ui_WrappedText`, `Ui_AlertBox`, `UI_ImagePanel`,
+  `Ui_ImageThumb` (miniatura enmarcada con fallback), `UI_KeyFromCString`.
+- `ui_form.h`: `UI_FieldOpt`, `UI_LabeledTextInput` (label con marcador de obligatorio,
+  borde de error y `UI_TextInput` asociado). El llamador posee el `UI_TextEdit`, la
+  validación y el sync con el modelo.
+- `ui_select.h`: `UI_SelectOption`, `UI_SelectOpt`, `UI_Select`/`UI_SelectResult`
+  (trigger full-width + popup de opciones con valor seleccionado y cierre de popup).
+- `ui_tabs.h`: `UI_TabStripOpt`, `UI_TabStripBegin`/`UI_TabStripEnd`,
+  `UI_TabStripScrollBegin`/`UI_TabStripScrollEnd`, `UI_TabItem`/`UI_TabItemResult`
+  (pestaña con label, estado activo, punto de estado y botón cerrar). La app provee
+  los datos y acciones; los controles extra van al final del strip.
 - `ui_view2d.h`: `UI_View2D` (cámara scale/offset + `ready`), fit con padding,
   transformaciones pantalla↔local, zoom anclado, `UI_RectContain` y bandas/etiquetas de
   overlay sobre imágenes (`UI_PushImageBand`, `UI_PushImageBandLabel`).
@@ -602,8 +612,8 @@ Headers incluidos desde `main.cpp` después de `ui.h` (todos agnósticos de la a
 
 `image.h` (junto a `base.h`) provee `Image_InfoFromMemory`, `Image_DecodeMemory`,
 `Image_CropRGBA` y `Image_EncodePNG` sobre `stb_image`/`stb_image_write`; requiere que el
-TU haya incluido stb antes. Las dimensiones de assets, thumbnails y recortes de dominio
-siguen en la app.
+TU haya incluido stb antes. Las dimensiones de assets y el cálculo de UV de recortes y
+miniaturas siguen en la app; el marco/placeholder de miniatura vive en `Ui_ImageThumb`.
 
 Ver también: [`BASE.md`](BASE.md) (tipos, arenas, strings, errores) y
 [`RENDERER.md`](RENDERER.md) (`R_DrawList`, primitivas y fuentes).

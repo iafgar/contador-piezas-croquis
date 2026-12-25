@@ -186,128 +186,58 @@ UiShell_Topbar(App *app, AppUiAction *action)
 function void
 UiShell_Tabs(App *app, AppUiAction *action)
 {
-    UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(46.0f, 1.0f));
-    UI_SetNextPadding(UI_InsetsMake(8.0f, 0.0f, 8.0f, 0.0f));
-    UI_SetNextLayoutKind(UI_Layout_Row);
-    UI_SetNextAlign(Axis2_Y, UI_Align_Center);
-    UI_SetNextGap(6.0f);
-    UI_SetNextBg(Theme_Panel);
-    UI_SetNextBorderColor(Theme_Line);
-
-    UI_Box *strip = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
-                               S("###tab_strip"));
-    UI_Parent(strip)
+    UI_TabStripOpt opt = UI_TabStripOptDefault();
+    UI_Box *strip = UI_TabStripBegin(UI_KeyFromCString("###tab_strip"), opt);
     {
-        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
-        UI_SetNextPad(0.0f);
-        UI_SetNextGap(3.0f);
-        UI_SetNextLayoutKind(UI_Layout_Row);
-        UI_SetNextAlign(Axis2_Y, UI_Align_Center);
+        UI_Box *tabs = UI_TabStripScrollBegin(UI_KeyFromString(strip->key, S("###tabs_scroll")));
 
-        UI_Box *tabs = UI_BoxMake(UI_BoxFlag_ScrollX | UI_BoxFlag_AllowOverflowX |
-                                  UI_BoxFlag_Clip | UI_BoxFlag_LayoutRow |
-                                  UI_BoxFlag_ScrollbarGutter,
-                                  S("###tabs_scroll"));
-        UI_Parent(tabs)
+        if(app->doc_count == 0)
         {
-            if(app->doc_count == 0)
+            UI_SetNextPadding(UI_PaddingXY(8.0f, 0.0f));
+            UI_TextSize(12.0f)
             {
-                UI_SetNextPadding(UI_PaddingXY(8.0f, 0.0f));
-                UI_TextSize(12.0f)
+                UI_TextColor(Theme_Muted)
                 {
-                    UI_TextColor(Theme_Muted)
-                    {
-                        UI_Text(S("Sin documentos abiertos###tabs_empty"));
-                    }
+                    UI_Text(S("Sin documentos abiertos###tabs_empty"));
                 }
             }
-
-            for(U32 i = 0; i < app->doc_count; i += 1)
-            {
-                Doc *doc = &app->docs[i];
-                B8 active = (i == app->active_doc);
-                Vec4F32 state_color = UiShell_SaveColor(doc->save.state);
-
-                UI_SetNextPrefSize(Axis2_X, UI_SizeAuto());
-                UI_SetNextPrefSize(Axis2_Y, UI_Px(28.0f, 1.0f));
-                UI_SetNextPadding(UI_InsetsMake(8.0f, 0.0f, 5.0f, 0.0f));
-                UI_SetNextLayoutKind(UI_Layout_Row);
-                UI_SetNextAlign(Axis2_Y, UI_Align_Center);
-                UI_SetNextGap(6.0f);
-                UI_SetNextBg(active ? Theme_Panel2 : Theme_Alpha(Theme_Panel, 0.0f));
-                UI_SetNextBorderColor(active ? Theme_Line : Theme_Alpha(Theme_Line, 0.0f));
-
-                UI_Box *tab = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
-                                         UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                         UI_BoxFlag_DrawHotEffects | UI_BoxFlag_Clip,
-                                         String8_Format(g_ui.frame_arena, "###tab_%llu", (unsigned long long)doc->id));
-
-                // Register the tab hot area before children so the close button wins over it.
-                UI_Signal tab_sig = UI_SignalFromBox(tab);
-                if(UI_SigClicked(tab_sig))
-                {
-                    action->kind = AppAction_SwitchTab;
-                    action->index = i;
-                }
-
-                UI_Parent(tab)
-                {
-                    String8 base = App_PathBasename(doc->path);
-                    String8 label = {};
-                    if(base.len <= 26)
-                    {
-                        label = String8_Format(g_ui.frame_arena, "%.*s###tab_label_%llu",
-                                               (int)base.len, (char *)base.data, (unsigned long long)doc->id);
-                    }
-                    else
-                    {
-                        label = String8_Format(g_ui.frame_arena, "%.*s...###tab_label_%llu",
-                                               23, (char *)base.data, (unsigned long long)doc->id);
-                    }
-                    UI_TextSize(13.0f)
-                    {
-                        UI_TextColor(active ? Theme_Text : Theme_Muted)
-                        {
-                            UI_Text(label);
-                        }
-                    }
-
-                    F32 dot_alpha = (doc->save.state == DocSaveState_Saved) ? 0.0f : 1.0f;
-                    UI_SetNextPrefSize(Axis2_X, UI_Px(7.0f, 0.0f));
-                    UI_SetNextPrefSize(Axis2_Y, UI_Px(7.0f, 0.0f));
-                    UI_SetNextPad(0.0f);
-                    UI_SetNextBg(Theme_Alpha(state_color, dot_alpha));
-                    UI_BoxMake(UI_BoxFlag_DrawBackground, S("###tab_state_dot"));
-
-                    UI_SetNextPrefSize(Axis2_X, UI_Px(18.0f, 0.0f));
-                    UI_SetNextPrefSize(Axis2_Y, UI_Px(18.0f, 0.0f));
-                    UI_SetNextPad(0.0f);
-                    UI_SetNextBg(Theme_Alpha(Theme_Panel2, 0.0f));
-                    UI_SetNextBorderColor(Theme_Alpha(Theme_Line, 0.0f));
-                    UI_SetNextTextColor(Theme_Muted);
-                    UI_SetNextHoverText(S("Cerrar pestaña"));
-                    UI_TextSize(12.0f)
-                    {
-                        UI_Box *close_box = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
-                                                       UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                                       UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
-                                                       UI_BoxFlag_TextCenter,
-                                                       String8_Format(g_ui.frame_arena, "x###tab_close_%llu",
-                                                                      (unsigned long long)doc->id));
-                        UI_Signal close_sig = UI_SignalFromBox(close_box);
-                        if(UI_SigClicked(close_sig))
-                        {
-                            action->kind = AppAction_CloseDoc;
-                            action->index = i;
-                        }
-                    }
-                }
-            }
-
-            UI_Scrollbar(tabs, Axis2_X);
         }
+
+        for(U32 i = 0; i < app->doc_count; i += 1)
+        {
+            Doc *doc = &app->docs[i];
+            B8 active = (i == app->active_doc);
+
+            String8 base = App_PathBasename(doc->path);
+            String8 label = base;
+            if(base.len > 26)
+            {
+                label = String8_Format(g_ui.frame_arena, "%.*s...", 23, (char *)base.data);
+            }
+
+            UI_TabItemOpt item = {};
+            item.label = label;
+            item.active = active;
+            item.show_dot = (doc->save.state != DocSaveState_Saved);
+            item.dot_color = UiShell_SaveColor(doc->save.state);
+
+            UI_Key tab_key = UI_KeyFromString(tabs->key, String8_Format(g_ui.frame_arena,
+                                                                        "###tab_%llu",
+                                                                        (unsigned long long)doc->id));
+            UI_TabItemResult tab = UI_TabItem(tab_key, item);
+            if(UI_SigClicked(tab.sig))
+            {
+                action->kind = AppAction_SwitchTab;
+                action->index = i;
+            }
+            if(tab.close_clicked)
+            {
+                action->kind = AppAction_CloseDoc;
+                action->index = i;
+            }
+        }
+
+        UI_TabStripScrollEnd(tabs);
 
         UI_SetNextHoverText(S("Nuevo documento (.cbor)"));
         if(UI_SigClicked(Theme_ButtonGhost(S("+##tab_new"), false)))
@@ -321,6 +251,7 @@ UiShell_Tabs(App *app, AppUiAction *action)
             action->kind = AppAction_OpenDialog;
         }
     }
+    UI_TabStripEnd();
 }
 
 function void

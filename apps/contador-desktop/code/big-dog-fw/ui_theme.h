@@ -60,6 +60,18 @@ Theme_ButtonGhost(String8 label, B8 disabled)
     return Theme_Button(label, Theme_Panel, Theme_Alpha(Theme_Line, 0.60f), Theme_Muted, disabled);
 }
 
+// Toggle button: accent styling while active, ghost otherwise.
+function UI_Signal
+Theme_ButtonToggle(String8 label, B8 active, B8 disabled)
+{
+    if(active)
+    {
+        return Theme_Button(label, Theme_Alpha(Theme_Accent, 0.18f),
+                            Theme_Alpha(Theme_Accent, 0.70f), Theme_Accent, disabled);
+    }
+    return Theme_ButtonGhost(label, disabled);
+}
+
 function UI_Key
 UI_KeyFromCString(const char *name)
 {
@@ -77,6 +89,35 @@ UI_ImagePanel(R_Texture *tex, Rng2F32 uv, UI_Size width, UI_Size height)
     UI_SetNextBorderColor(Theme_Line);
     if(!tex) return UI_Signal{};
     return UI_ImageBox(tex, uv, UI_ImageFit_Contain);
+}
+
+// Framed image thumbnail with contain fit and a muted placeholder fallback.
+// The caller computes the UV rect (e.g. crop/bbox) and passes a keyed label for
+// the placeholder (use a '###...' suffix if several can share one parent).
+function void
+Ui_ImageThumb(R_Texture *tex, Rng2F32 uv, UI_Size width, UI_Size height, String8 placeholder)
+{
+    UI_SetNextPrefSize(Axis2_X, width);
+    UI_SetNextPrefSize(Axis2_Y, height);
+    if(tex && uv.p1.x > uv.p0.x && uv.p1.y > uv.p0.y)
+    {
+        UI_SetNextFlags(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_DrawImage);
+        UI_SetNextBg(Theme_Page);
+        UI_SetNextBorderColor(Theme_Line);
+        UI_ImageBox(tex, uv, UI_ImageFit_Contain);
+    }
+    else
+    {
+        UI_SetNextBg(Theme_Panel);
+        UI_SetNextBorderColor(Theme_Line);
+        UI_SetNextTextColor(Theme_Muted);
+        UI_TextSize(13.0f)
+        {
+            UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
+                           UI_BoxFlag_DrawText | UI_BoxFlag_TextCenter | UI_BoxFlag_Clip,
+                       placeholder);
+        }
+    }
 }
 
 function UI_Signal
@@ -127,6 +168,17 @@ Ui_SmallButtonDanger(String8 label, B8 disabled)
 {
     return Ui_SmallButton(label, Theme_Alpha(Theme_Danger, 0.12f),
                           Theme_Alpha(Theme_Danger, 0.55f), Theme_Danger, disabled);
+}
+
+function UI_Signal
+Ui_SmallButtonToggle(String8 label, B8 active, B8 disabled)
+{
+    if(active)
+    {
+        return Ui_SmallButton(label, Theme_Alpha(Theme_Accent, 0.18f),
+                              Theme_Alpha(Theme_Accent, 0.70f), Theme_Accent, disabled);
+    }
+    return Ui_SmallButtonGhost(label, disabled);
 }
 
 function UI_Signal

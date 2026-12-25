@@ -35,40 +35,18 @@ UiInspector_EnsureEdits(App *app, Doc *doc, Croquis *croquis, Pieza *pieza)
 }
 
 function B8
-UiInspector_TextField(App *app, Doc *doc, const char *label, B8 required, UI_TextEdit *edit,
-                      const char *key_suffix, const char *label_suffix, FixStr256 *dst,
-                      B8 invalid, InspectorField field, U64 now_ms)
+UiInspector_TextField(App *app, Doc *doc, String8 label, B8 required, UI_TextEdit *edit,
+                      UI_Key key, FixStr256 *dst, B8 invalid, InspectorField field, U64 now_ms)
 {
-    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-    UI_SetNextLayoutKind(UI_Layout_Column);
-    UI_SetNextGap(4.0f);
-    UI_SetNextPad(0.0f);
-    UI_Box *wrap = UI_BoxMake(0, String8_Format(g_ui.frame_arena, "###insp_field_%s", label_suffix));
-    UI_Parent(wrap)
+    UI_FieldOpt opt = UI_FieldOptDefault();
+    opt.label = label;
+    opt.required = required;
+    opt.invalid = invalid;
+    UI_Signal sig = UI_LabeledTextInput(key, edit, opt);
+    if(app->inspector.focus_request == field && sig.box)
     {
-        UI_TextSize(12.0f)
-        {
-            UI_TextColor(required ? Theme_Text : Theme_Muted)
-            {
-                UI_Text(String8_Format(g_ui.frame_arena, "%s%s###insp_label_%s", label,
-                                       required ? " *" : "", label_suffix));
-            }
-        }
-        UI_SetNextBorderColor(invalid ? Theme_Danger : Theme_Line);
-        UI_TextSize(14.0f)
-        {
-            UI_TextColor(Theme_Text)
-            {
-                UI_Signal sig = UI_TextInput(UI_KeyFromCString(key_suffix), edit, 0, UI_Fill(1.0f, 0.0f),
-                                             UI_Px(32.0f, 0.0f));
-                if(app->inspector.focus_request == field && sig.box)
-                {
-                    g_ui.focus_key = sig.box->key;
-                    app->inspector.focus_request = InspField_None;
-                }
-            }
-        }
+        g_ui.focus_key = sig.box->key;
+        app->inspector.focus_request = InspField_None;
     }
     String8 view = String8Buffer_View(&edit->text);
     String8 model = ModelStr256_View(dst);
@@ -86,35 +64,18 @@ UiInspector_PieceThumb(Doc *doc, Croquis *croquis, Pieza *pieza)
 {
     Asset *asset = Model_FindAsset(&doc->model, croquis->asset_id);
     R_Texture *tex = App_TextureLookup(doc, croquis->asset_id);
-    UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(132.0f, 1.0f));
+    Rng2F32 uv = {};
     if(tex && asset)
     {
         PiezaBBox bbox = Pieza_BBox(pieza);
-        Rng2F32 uv = Image_ThumbUV(asset, croquis->crop, bbox);
+        uv = Image_ThumbUV(asset, croquis->crop, bbox);
         if(uv.p1.x <= uv.p0.x || uv.p1.y <= uv.p0.y)
         {
             uv = Rng2F32_FromXYWH(0.0f, 0.0f, 1.0f, 1.0f);
         }
-        UI_SetNextFlags(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_DrawImage);
-        UI_SetNextBg(Theme_Page);
-        UI_SetNextBorderColor(Theme_Line);
-        UI_ImageBox(tex, uv, UI_ImageFit_Contain);
     }
-    else
-    {
-        UI_SetNextBg(Theme_Panel);
-        UI_SetNextBorderColor(Theme_Line);
-        UI_TextSize(13.0f)
-        {
-            UI_TextColor(Theme_Muted)
-            {
-                UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_DrawText |
-                               UI_BoxFlag_TextCenter | UI_BoxFlag_Clip,
-                           S("Sin miniatura###insp_no_thumb"));
-            }
-        }
-    }
+    Ui_ImageThumb(tex, uv, UI_Fill(1.0f, 1.0f), UI_Px(132.0f, 1.0f),
+                  S("Sin miniatura###insp_no_thumb"));
 }
 
 function String8
@@ -137,81 +98,33 @@ UiInspector_PlantaSelector(App *app, Doc *doc, Edificio *e, Croquis *croquis, Ap
                            U64 now_ms)
 {
     (void)app;
-    Planta *current = Edificio_FindPlanta(e, croquis->planta_id);
-    String8 label = current ? ModelStr512_View(&current->nombre) : S("- Sin planta -");
-    UI_Signal trigger = Ui_FullSelectButton(
-        String8_Format(g_ui.frame_arena, "Planta: %.*s  v###croquis_planta_trigger",
-                       (int)label.len, (char *)label.data), false);
-    if(UI_DropdownToggle(trigger))
-    {
-        Vec2F32 anchor = V2(trigger.box->rect.p0.x, trigger.box->rect.p1.y + 2.0f);
-        UI_Key popup_key = UI_KeyFromString(trigger.box->key, S("###popup"));
-        UI_Box *popup = UI_PopupBegin(popup_key, anchor);
-        UI_Parent(popup)
-        {
-            UI_SetNextPrefSize(Axis2_X, UI_SizeAuto());
-            UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-            UI_SetNextPadding(UI_InsetsMake(7.0f, 7.0f, 7.0f, 7.0f));
-            UI_SetNextLayoutKind(UI_Layout_Column);
-            UI_SetNextGap(3.0f);
-            UI_Box *list = UI_BoxMake(0, S("###planta_popup_list"));
-            UI_Parent(list)
-            {
-                B8 none_selected = croquis->planta_id == 0;
-                UI_SetNextPrefSize(Axis2_X, UI_Px(266.0f, 0.0f));
-                UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-                UI_SetNextPadding(UI_InsetsMake(8.0f, 5.0f, 8.0f, 5.0f));
-                UI_SetNextBg(none_selected ? Theme_Alpha(Theme_Accent, 0.16f) : Theme_Alpha(Theme_Panel, 0.0f));
-                UI_SetNextBorderColor(none_selected ? Theme_Alpha(Theme_Accent, 0.55f) : Theme_Alpha(Theme_Line, 0.0f));
-                UI_SetNextTextColor(none_selected ? Theme_Text : Theme_Muted);
-                UI_TextSize(13.0f)
-                {
-                    UI_Box *opt = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
-                                             UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                             UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
-                                             UI_BoxFlag_Clip,
-                                             S("- Sin planta -###planta_opt_none"));
-                    if(UI_SigClicked(UI_SignalFromBox(opt)))
-                    {
-                        action->kind = AppAction_SetCroquisPlanta;
-                        action->id = 0;
-                        g_ui.open_popup_key = UI_KeyZero();
-                    }
-                }
-                for(U32 pi = 0; pi < e->planta_count; pi += 1)
-                {
-                    Planta *p = &e->plantas[pi];
-                    B8 selected = p->id == croquis->planta_id;
-                    String8 pname = ModelStr512_View(&p->nombre);
-                    UI_SetNextPrefSize(Axis2_X, UI_Px(266.0f, 0.0f));
-                    UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
-                    UI_SetNextPadding(UI_InsetsMake(8.0f, 5.0f, 8.0f, 5.0f));
-                    UI_SetNextBg(selected ? Theme_Alpha(Theme_Accent, 0.16f) : Theme_Alpha(Theme_Panel, 0.0f));
-                    UI_SetNextBorderColor(selected ? Theme_Alpha(Theme_Accent, 0.55f) : Theme_Alpha(Theme_Line, 0.0f));
-                    UI_SetNextTextColor(selected ? Theme_Text : Theme_Muted);
-                    UI_TextSize(13.0f)
-                    {
-                        UI_Box *opt = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
-                                                 UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                                 UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects |
-                                                 UI_BoxFlag_Clip,
-                                                 String8_Format(g_ui.frame_arena, "%.*s###planta_opt_%llu",
-                                                                (int)pname.len, (char *)pname.data,
-                                                                (unsigned long long)p->id));
-                        if(UI_SigClicked(UI_SignalFromBox(opt)))
-                        {
-                            action->kind = AppAction_SetCroquisPlanta;
-                            action->id = p->id;
-                            g_ui.open_popup_key = UI_KeyZero();
-                        }
-                    }
-                }
-            }
-        }
-        UI_PopupEnd();
-    }
     (void)doc;
     (void)now_ms;
+    Planta *current = Edificio_FindPlanta(e, croquis->planta_id);
+    String8 label = current ? ModelStr512_View(&current->nombre) : S("- Sin planta -");
+    String8 trigger_label = String8_Format(g_ui.frame_arena, "Planta: %.*s  v",
+                                           (int)label.len, (char *)label.data);
+
+    U32 option_count = e->planta_count + 1;
+    UI_SelectOption *options = PushArrayZero(g_ui.frame_arena, UI_SelectOption, option_count);
+    options[0].label = S("- Sin planta -");
+    options[0].value = 0;
+    for(U32 pi = 0; pi < e->planta_count; pi += 1)
+    {
+        Planta *p = &e->plantas[pi];
+        options[pi + 1].label = ModelStr512_View(&p->nombre);
+        options[pi + 1].value = p->id;
+    }
+
+    UI_SelectOpt opt = UI_SelectOptDefault();
+    UI_SelectResult picked = UI_Select(UI_KeyFromCString("###croquis_planta_select"),
+                                       trigger_label, options, option_count,
+                                       croquis->planta_id, opt);
+    if(picked.changed)
+    {
+        action->kind = AppAction_SetCroquisPlanta;
+        action->id = picked.value;
+    }
 }
 
 function void
@@ -311,20 +224,25 @@ UiInspector_BuildPiece(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croq
         Ui_AlertBox(text, Theme_Amber);
     }
 
-    UiInspector_TextField(app, doc, "Clave", false, &ed->clave, "###insp_clave", "clave",
-                          &pieza->clave, false, InspField_Clave, now_ms);
-    UiInspector_TextField(app, doc, "Eje", false, &ed->eje, "###insp_eje", "eje",
-                          &pieza->eje, false, InspField_Eje, now_ms);
-    UiInspector_TextField(app, doc, "Área", false, &ed->area, "###insp_area", "area",
-                          &pieza->area, false, InspField_Area, now_ms);
-    UiInspector_TextField(app, doc, "Referencia", false, &ed->referencia, "###insp_ref",
-                          "referencia", &pieza->referencia, false, InspField_Referencia, now_ms);
-    UiInspector_TextField(app, doc, "Núm. de estimación", true, &ed->estimacion, "###insp_est",
-                          "estimacion", &pieza->num_estimacion, v.estimacion_missing,
-                          InspField_Estimacion, now_ms);
-    UiInspector_TextField(app, doc, "Núm. de generador", true, &ed->generador, "###insp_gen",
-                          "generador", &pieza->num_generador,
-                          v.generador_missing || v.generador_invalid, InspField_Generador, now_ms);
+    UiInspector_TextField(app, doc, S("Clave"), false, &ed->clave,
+                          UI_KeyFromCString("###insp_clave"), &pieza->clave, false,
+                          InspField_Clave, now_ms);
+    UiInspector_TextField(app, doc, S("Eje"), false, &ed->eje,
+                          UI_KeyFromCString("###insp_eje"), &pieza->eje, false,
+                          InspField_Eje, now_ms);
+    UiInspector_TextField(app, doc, S("Área"), false, &ed->area,
+                          UI_KeyFromCString("###insp_area"), &pieza->area, false,
+                          InspField_Area, now_ms);
+    UiInspector_TextField(app, doc, S("Referencia"), false, &ed->referencia,
+                          UI_KeyFromCString("###insp_ref"), &pieza->referencia, false,
+                          InspField_Referencia, now_ms);
+    UiInspector_TextField(app, doc, S("Núm. de estimación"), true, &ed->estimacion,
+                          UI_KeyFromCString("###insp_est"), &pieza->num_estimacion,
+                          v.estimacion_missing, InspField_Estimacion, now_ms);
+    UiInspector_TextField(app, doc, S("Núm. de generador"), true, &ed->generador,
+                          UI_KeyFromCString("###insp_gen"), &pieza->num_generador,
+                          v.generador_missing || v.generador_invalid,
+                          InspField_Generador, now_ms);
     Ui_HintText(S("Estimación admite texto (por ejemplo 1 rev. 3). Generador: solo números."));
 
     UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));

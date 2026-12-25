@@ -126,34 +126,20 @@ UiTray_Build(App *app, AppUiAction *action)
                 }
                 UI_Parent(card)
                 {
-                    UI_SetNextPrefSize(Axis2_X, UI_Px(94.0f, 0.0f));
-                    UI_SetNextPrefSize(Axis2_Y, UI_Px(86.0f, 0.0f));
+                    Rng2F32 uv = {};
                     if(tex && asset)
                     {
                         PiezaBBox bbox = Pieza_BBox(pieza);
-                        Rng2F32 uv = Image_ThumbUV(asset, croquis->crop, bbox);
+                        uv = Image_ThumbUV(asset, croquis->crop, bbox);
                         if(uv.p1.x <= uv.p0.x || uv.p1.y <= uv.p0.y)
                         {
                             uv = Rng2F32_FromXYWH(0.0f, 0.0f, 1.0f, 1.0f);
                         }
-                        UI_SetNextFlags(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                        UI_BoxFlag_DrawImage);
-                        UI_SetNextBg(Theme_Page);
-                        UI_SetNextBorderColor(Theme_Line);
-                        UI_ImageBox(tex, uv, UI_ImageFit_Contain);
                     }
-                    else
-                    {
-                        UI_SetNextBg(Theme_Panel);
-                        UI_SetNextBorderColor(Theme_Line);
-                        UI_SetNextTextColor(Theme_Muted);
-                        UI_TextSize(14.0f)
-                        {
-                            UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
-                                       UI_BoxFlag_DrawText | UI_BoxFlag_TextCenter | UI_BoxFlag_Clip,
-                                       S("Sin miniatura###piece_no_thumb"));
-                        }
-                    }
+                    Ui_ImageThumb(tex, uv, UI_Px(94.0f, 0.0f), UI_Px(86.0f, 0.0f),
+                                  String8_Format(g_ui.frame_arena,
+                                                 "Sin miniatura###piece_no_thumb_%llu",
+                                                 (unsigned long long)pieza->id));
 
                     UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
                     UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
