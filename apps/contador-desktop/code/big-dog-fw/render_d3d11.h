@@ -127,19 +127,59 @@ global_var R_Texture g_font_texture;
 global_var const char *TEXTURE_SHADER = R"HLSL(
 Texture2D image_texture : register(t0);
 SamplerState image_sampler : register(s0);
-struct VSIn { float3 position : POSITION; float2 uv : TEXCOORD0; float4 color : COLOR; float texWeight : TEXCOORD1; };
-struct VSOut { float4 position : SV_POSITION; float2 uv : TEXCOORD0; float4 color : COLOR; nointerpolation float texWeight : TEXCOORD1; };
+struct VSIn {
+    float3 position : POSITION;
+    float2 uv : TEXCOORD0;
+    float4 color : COLOR;
+    float texWeight : TEXCOORD1;
+    float2 localPos : TEXCOORD2;
+    float4 shape : TEXCOORD3;
+    float shapeKind : TEXCOORD4;
+};
+struct VSOut {
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+    float4 color : COLOR;
+    nointerpolation float texWeight : TEXCOORD1;
+    float2 localPos : TEXCOORD2;
+    nointerpolation float4 shape : TEXCOORD3;
+    nointerpolation float shapeKind : TEXCOORD4;
+};
 VSOut VSMain(VSIn input) {
     VSOut output;
     output.position = float4(input.position, 1.0f);
     output.uv = input.uv;
     output.color = input.color;
     output.texWeight = input.texWeight;
+    output.localPos = input.localPos;
+    output.shape = input.shape;
+    output.shapeKind = input.shapeKind;
     return output;
 }
 float4 PSMain(VSOut input) : SV_TARGET {
     float4 sampled = image_texture.Sample(image_sampler, input.uv);
-    return lerp(input.color, sampled * input.color, input.texWeight);
+    float4 color = lerp(input.color, sampled * input.color, input.texWeight);
+    if(input.shapeKind > 0.5f) {
+        float2 halfSize = input.shape.xy;
+        float radius = min(input.shape.z, min(halfSize.x, halfSize.y));
+        float2 q = abs(input.localPos) - (halfSize - float2(radius, radius));
+        float d = length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - radius;
+        if(input.shapeKind < 1.5f) {
+            float aa = max(fwidth(d), 0.0001f);
+            float outer = saturate(0.5f - d / aa);
+            float border = input.shape.w;
+            if(border > 0.0f) {
+                float inner = saturate(0.5f - (d + border) / aa);
+                color.a *= max(0.0f, outer - inner);
+            } else {
+                color.a *= outer;
+            }
+        } else {
+            float blur = max(input.shape.w, 0.0001f);
+            color.a *= 1.0f - smoothstep(0.0f, 1.0f, saturate(d / blur));
+        }
+    }
+    return color;
 }
 )HLSL";
 
@@ -649,8 +689,11 @@ D3D11_CreateTexturePipeline(ErrorStatus *err)
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,    0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT,        0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT,    0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 48, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 4, DXGI_FORMAT_R32_FLOAT,        0, 64, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
-    HRESULT hr = ID3D11Device_CreateInputLayout(g_render.device, elements, 4,
+    HRESULT hr = ID3D11Device_CreateInputLayout(g_render.device, elements, 7,
                                                 ID3D10Blob_GetBufferPointer(vs_blob),
                                                 ID3D10Blob_GetBufferSize(vs_blob), &layout);
     if(FAILED(hr))

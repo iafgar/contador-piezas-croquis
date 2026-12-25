@@ -112,6 +112,7 @@ UiTray_Build(App *app, AppUiAction *action)
                 UI_SetNextLayoutKind(UI_Layout_Row);
                 UI_SetNextAlign(Axis2_Y, UI_Align_Center);
                 UI_SetNextGap(8.0f);
+                UI_SetNextCornerRadius(Theme_Radius_Md);
                 UI_SetNextBg(selected ? Theme_Alpha(Theme_Accent, 0.12f) : Theme_Panel2);
                 UI_SetNextBorderColor(selected ? Theme_Alpha(Theme_Accent, 0.70f) : Theme_Line);
                 UI_Box *card = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |

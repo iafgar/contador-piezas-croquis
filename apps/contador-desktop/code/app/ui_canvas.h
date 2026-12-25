@@ -38,8 +38,8 @@ UiCanvas_DrawKeyLabel(R_DrawList *dl, F32 cx, F32 cy, String8 text, B8 complete)
     F32 w = measured.x + 12.0f;
     F32 h = 18.0f;
     Rng2F32 pill = Rng2F32_FromXYWH(cx - w * 0.5f, cy - h * 0.5f, w, h);
-    R_PushRect(dl, pill, V4(0.04f, 0.07f, 0.13f, 0.88f));
-    R_PushRect(dl, Rng2F32_FromXYWH(pill.p0.x, pill.p0.y, w, 1.0f),
+    R_PushRoundRect(dl, pill, 4.0f, V4(0.04f, 0.07f, 0.13f, 0.88f));
+    R_PushRect(dl, Rng2F32_FromXYWH(pill.p0.x + 4.0f, pill.p0.y, Max(0.0f, w - 8.0f), 1.0f),
                complete ? Theme_Alpha(Theme_Accent, 0.75f) : Theme_Alpha(Theme_Danger, 0.75f));
     F32 baseline = pill.p0.y + (h + (font->ascent - font->descent)) * 0.5f - 1.0f;
     F32 tw = Min(measured.x, w - 6.0f);
@@ -209,11 +209,10 @@ UiCanvas_Draw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *use
 function void
 UiCanvas_MinimapDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *user)
 {
-    (void)box;
     (void)user;
     App *app = &g_capp;
     R_SetClip(dl, clip);
-    R_PushRect(dl, rect, Theme_Alpha(Theme_Bg, 0.55f));
+    R_PushRoundRect(dl, rect, box->corner_radius, Theme_Alpha(Theme_Bg, 0.55f));
 
     U32 doc_index = App_FindDocById(app, g_ui_canvas_doc_id);
     if(doc_index == APP_NO_DOC) return;
@@ -486,6 +485,8 @@ UiCanvas_BuildToolbar(App *app, Doc *doc, Croquis *croquis, AppUiAction *action)
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextAlign(Axis2_Y, UI_Align_Center);
     UI_SetNextGap(5.0f);
+    UI_SetNextCornerRadius(Theme_Radius_Md);
+    UI_SetNextShadow(4.0f, 14.0f, 0.28f);
     UI_SetNextBg(Theme_Alpha(Theme_Panel2, 0.94f));
     UI_SetNextBorderColor(Theme_Line);
     UI_Box *bar = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
@@ -565,6 +566,8 @@ UiCanvas_BuildBadge(Doc *doc, Croquis *croquis)
     UI_SetNextPrefSize(Axis2_X, UI_SizeAuto());
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextPadding(UI_InsetsMake(10.0f, 5.0f, 10.0f, 5.0f));
+    UI_SetNextCornerRadius(Theme_Radius_Sm);
+    UI_SetNextShadow(3.0f, 10.0f, 0.22f);
     UI_SetNextBg(Theme_Alpha(Theme_Panel2, 0.88f));
     UI_SetNextBorderColor(Theme_Alpha(Theme_Line, 0.75f));
     UI_SetNextTextColor(Theme_Muted);
@@ -603,6 +606,8 @@ UiCanvas_BuildMinimap(App *app, Doc *doc, Edificio *e, Croquis *croquis, U64 now
     UI_SetNextPadding(UI_InsetsMake(8.0f, 7.0f, 8.0f, 7.0f));
     UI_SetNextLayoutKind(UI_Layout_Column);
     UI_SetNextGap(6.0f);
+    UI_SetNextCornerRadius(Theme_Radius_Md);
+    UI_SetNextShadow(5.0f, 16.0f, 0.30f);
     UI_SetNextBg(Theme_Alpha(Theme_Panel2, 0.95f));
     UI_SetNextBorderColor(Theme_Line);
     UI_Box *mini = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
@@ -642,6 +647,7 @@ UiCanvas_BuildMinimap(App *app, Doc *doc, Edificio *e, Croquis *croquis, U64 now
             UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
             UI_SetNextPrefSize(Axis2_Y, UI_Px(138.0f, 1.0f));
             UI_SetNextPad(0.0f);
+            UI_SetNextCornerRadius(Theme_Radius_Sm);
             UI_Box *body = UI_BoxMake(UI_BoxFlag_Clickable | UI_BoxFlag_Focusable |
                                       UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder |
                                       UI_BoxFlag_Clip,

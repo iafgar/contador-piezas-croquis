@@ -77,19 +77,6 @@ UiShell_Topbar(App *app, AppUiAction *action)
                              S("###topbar"));
     UI_Parent(bar)
     {
-        // Brand mark.
-        UI_SetNextPrefSize(Axis2_X, UI_Px(32.0f, 1.0f));
-        UI_SetNextPrefSize(Axis2_Y, UI_Px(32.0f, 1.0f));
-        UI_SetNextPad(0.0f);
-        UI_SetNextBg(Theme_Accent);
-        UI_SetNextBorderColor(Theme_Accent);
-        UI_SetNextTextColor(Theme_Bg);
-        UI_TextSize(18.0f)
-        {
-            UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawText | UI_BoxFlag_TextCenter,
-                       S("P##brand"));
-        }
-
         UI_TextSize(17.0f)
         {
             UI_TextColor(Theme_Text)
@@ -275,6 +262,8 @@ UiShell_EmptyHost(App *app, AppUiAction *action)
         UI_SetNextGap(UI_Em(0.65f));
         UI_SetNextLayoutKind(UI_Layout_Column);
         UI_SetNextAlign(Axis2_X, UI_Align_Center);
+        UI_SetNextCornerRadius(Theme_Radius_Lg);
+        UI_SetNextShadow(5.0f, 18.0f, 0.28f);
         UI_SetNextBg(Theme_Panel);
         UI_SetNextBorderColor(Theme_Line);
         UI_Box *card = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
