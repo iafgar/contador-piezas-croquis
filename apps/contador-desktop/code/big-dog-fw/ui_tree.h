@@ -22,7 +22,7 @@ UI_TreeRowDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *us
     Vec4F32 wash = Theme_Alpha(Theme_Accent, 0.09f * hot + 0.11f * active);
     wash = UI_ColorOpacity(wash, box->opacity);
     R_SetClip(dl, clip);
-    R_PushRoundRect(dl, rect, box->corner_radius, wash);
+    R_PushRect(dl, rect, wash);
     R_SetClip(dl, clip);
 }
 
@@ -33,7 +33,6 @@ UI_TreeRow(String8 label, B8 selected, F32 pad_left, F32 font_size,
     UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextPadding(UI_InsetsMake(pad_left, 6.0f, 8.0f, 6.0f));
-    UI_SetNextCornerRadius(Theme_Radius_Sm);
     UI_SetNextBg(selected ? Theme_Alpha(Theme_Accent, selected_bg_alpha)
                           : Theme_Alpha(Theme_Panel, 0.0f));
     UI_SetNextBorderColor(selected ? Theme_Alpha(Theme_Accent, selected_border_alpha)
@@ -58,7 +57,6 @@ UI_TreeAddRow(String8 label, F32 pad_left)
     UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
     UI_SetNextPadding(UI_InsetsMake(pad_left, 5.0f, 8.0f, 5.0f));
-    UI_SetNextCornerRadius(Theme_Radius_Sm);
     UI_SetNextBg(Theme_Alpha(Theme_Panel2, 0.45f));
     UI_SetNextBorderColor(Theme_Alpha(Theme_Line, 0.45f));
     UI_SetNextTextColor(Theme_Alpha(Theme_Muted, 0.75f));
@@ -99,7 +97,6 @@ UI_TreeRenameRow(UI_TreeRename *state, UI_Key input_key, F32 pad_left, F32 font_
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextAlign(Axis2_Y, UI_Align_Center);
     UI_SetNextGap(0.0f);
-    UI_SetNextCornerRadius(Theme_Radius_Sm);
     UI_SetNextBg(Theme_Alpha(Theme_Accent, bg_alpha));
     UI_SetNextBorderColor(Theme_Alpha(Theme_Accent, border_alpha));
     UI_Key row_key = UI_KeyFromString(input_key, S("###tree_inline_row"));
@@ -110,7 +107,6 @@ UI_TreeRenameRow(UI_TreeRename *state, UI_Key input_key, F32 pad_left, F32 font_
         UI_TextColor(Theme_Text)
         {
             UI_SetNextBorderColor(Theme_Alpha(Theme_Accent, 0.75f));
-            UI_SetNextCornerRadius(Theme_Radius_Sm);
             UI_TextSize(font_size)
             {
                 UI_Signal sig = UI_TextInput(input_key, &state->edit, 0,

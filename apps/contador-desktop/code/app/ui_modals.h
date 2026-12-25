@@ -282,7 +282,6 @@ UiModal_BuildPlantaEditor(App *app, U64 now_ms, AppUiAction *action)
             Ui_HeaderText(S("Planta esquemática"), Theme_Text, 19.0f);
             Ui_SectionLabel(S("Nombre de la planta"));
             UI_SetNextBorderColor(Theme_Line);
-            UI_SetNextCornerRadius(Theme_Radius_Sm);
             UI_Signal name_sig = UI_TextInput(UI_KeyFromCString("###planta_name_input"), &pe->name_edit, 0,
                                               UI_Fill(1.0f, 0.0f), UI_Px(34.0f, 0.0f));
             (void)name_sig;

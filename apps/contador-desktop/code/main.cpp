@@ -43,6 +43,10 @@
 #ifndef APP_CONSOLE
 #define APP_CONSOLE 1
 #endif
+// MSAA x4 on the internal render target. Define as 0 to render at 1x.
+#ifndef APP_MSAA_4
+#define APP_MSAA_4 1
+#endif
 #ifndef APP_AUTO_SCREENSHOT
 #define APP_AUTO_SCREENSHOT 0
 #endif

@@ -153,7 +153,7 @@ escala de texto, tamaño de fuente, flags extra, layout). Las macros con scope u
 `DeferLoop` para hacer push/pop automáticamente:
 
 ```c
-UI_Bg(color) UI_TextColor(vec4) UI_BorderColor(vec4) UI_CornerRadius(px)
+UI_Bg(color) UI_TextColor(vec4) UI_BorderColor(vec4)
 UI_Pad(p) UI_Padding(insets) UI_Gap(gap)
 UI_AlignX(align) UI_AlignY(align)
 UI_Opacity(v) UI_TextScale(s) UI_TextSize(px)
@@ -178,8 +178,6 @@ Afectan solo al próximo box creado:
 | `UI_SetNextAlign(axis, align)` / `UI_SetNextSelfAlign(axis, align)` | Alineación de hijos / propio |
 | `UI_SetNextBg(color)` / `UI_SetNextBackground(bg)` / `UI_SetNextImage(image)` | Fondo e imagen |
 | `UI_SetNextTextColor` / `UI_SetNextBorderColor` / `UI_SetNextOpacity` | Colores y opacidad |
-| `UI_SetNextCornerRadius(px)` | Radio de esquinas redondeadas para fondo/borde/imagen/focus (0 = recto) |
-| `UI_SetNextShadow(offset_y, blur, alpha)` | Activa `DrawDropShadow` y fija offset vertical, blur y alpha de la sombra suave |
 | `UI_SetNextTextSize(px)` / `UI_SetNextTextScale(f)` / `UI_SetNextTextVAlign(v)` | Texto |
 | `UI_SetNextFixedPos(p)` | Posición fija (box flotante) |
 | `UI_SetNextAttach(attach)` / `UI_SetNextAttachViewport(self, parent, offset)` | Anclaje |
@@ -584,11 +582,10 @@ Secciones del archivo, en orden:
 
 Headers incluidos desde `main.cpp` después de `ui.h` (todos agnósticos de la app):
 
-- `ui_theme.h`: paleta oscura (`Theme_*`), radios (`Theme_Radius_Sm/Md/Lg`),
-  `Theme_Alpha`, botones y botones chicos (`Theme_Button*`, `Ui_SmallButton*`, variantes
-  `*Toggle`), `Ui_HeaderText`/`Ui_SectionLabel`, `Ui_HintText`, `Ui_WrappedText`,
-  `Ui_AlertBox`, `UI_ImagePanel`, `Ui_ImageThumb` (miniatura enmarcada con fallback),
-  `UI_KeyFromCString`.
+- `ui_theme.h`: paleta oscura (`Theme_*`), `Theme_Alpha`, botones y botones chicos
+  (`Theme_Button*`, `Ui_SmallButton*`, variantes `*Toggle`), `Ui_HeaderText`/
+  `Ui_SectionLabel`, `Ui_HintText`, `Ui_WrappedText`, `Ui_AlertBox`, `UI_ImagePanel`,
+  `Ui_ImageThumb` (miniatura enmarcada con fallback), `UI_KeyFromCString`.
 - `ui_form.h`: `UI_FieldOpt`, `UI_LabeledTextInput` (label con marcador de obligatorio,
   borde de error y `UI_TextInput` asociado). El llamador posee el `UI_TextEdit`, la
   validación y el sync con el modelo.

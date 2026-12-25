@@ -32,6 +32,10 @@ static const F32 R_DEFAULT_ASPECT_RATIO = 16.0f / 9.0f;
 static const U32 R_DEFAULT_REFERENCE_HEIGHT = 720;
 static const bool R_USE_VSYNC = true;
 
+#if APP_MSAA_4
+#define R_MSAA_SAMPLE_COUNT 4
+#endif
+
 typedef struct RenderD3D11State
 {
     ID3D11Device *device;
@@ -39,8 +43,9 @@ typedef struct RenderD3D11State
     IDXGISwapChain *swap_chain;
     ID3D11RenderTargetView *display_rtv;
     HANDLE frame_latency_waitable; // owned by the swap chain; do not close it
-    ID3D11Texture2D *internal_texture;
-    ID3D11RenderTargetView *internal_rtv;
+    ID3D11Texture2D *msaa_texture; // multisampled target (only when APP_MSAA_4)
+    ID3D11Texture2D *internal_texture; // resolved non-MSAA target (blit/screenshot)
+    ID3D11RenderTargetView *internal_rtv; // msaa_texture RTV when MSAA is active
     ID3D11ShaderResourceView *internal_srv;
     ID3D11Texture2D *depth_texture;
     ID3D11DepthStencilView *depth_dsv;
@@ -64,6 +69,7 @@ typedef struct RenderD3D11State
     U32 reference_height;
     UINT pending_width;
     UINT pending_height;
+    U32 msaa_samples;
     B8 has_pending_resize;
     B8 device_lost;
 
@@ -127,59 +133,19 @@ global_var R_Texture g_font_texture;
 global_var const char *TEXTURE_SHADER = R"HLSL(
 Texture2D image_texture : register(t0);
 SamplerState image_sampler : register(s0);
-struct VSIn {
-    float3 position : POSITION;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-    float texWeight : TEXCOORD1;
-    float2 localPos : TEXCOORD2;
-    float4 shape : TEXCOORD3;
-    float shapeKind : TEXCOORD4;
-};
-struct VSOut {
-    float4 position : SV_POSITION;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-    nointerpolation float texWeight : TEXCOORD1;
-    float2 localPos : TEXCOORD2;
-    nointerpolation float4 shape : TEXCOORD3;
-    nointerpolation float shapeKind : TEXCOORD4;
-};
+struct VSIn { float3 position : POSITION; float2 uv : TEXCOORD0; float4 color : COLOR; float texWeight : TEXCOORD1; };
+struct VSOut { float4 position : SV_POSITION; float2 uv : TEXCOORD0; float4 color : COLOR; nointerpolation float texWeight : TEXCOORD1; };
 VSOut VSMain(VSIn input) {
     VSOut output;
     output.position = float4(input.position, 1.0f);
     output.uv = input.uv;
     output.color = input.color;
     output.texWeight = input.texWeight;
-    output.localPos = input.localPos;
-    output.shape = input.shape;
-    output.shapeKind = input.shapeKind;
     return output;
 }
 float4 PSMain(VSOut input) : SV_TARGET {
     float4 sampled = image_texture.Sample(image_sampler, input.uv);
-    float4 color = lerp(input.color, sampled * input.color, input.texWeight);
-    if(input.shapeKind > 0.5f) {
-        float2 halfSize = input.shape.xy;
-        float radius = min(input.shape.z, min(halfSize.x, halfSize.y));
-        float2 q = abs(input.localPos) - (halfSize - float2(radius, radius));
-        float d = length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - radius;
-        if(input.shapeKind < 1.5f) {
-            float aa = max(fwidth(d), 0.0001f);
-            float outer = saturate(0.5f - d / aa);
-            float border = input.shape.w;
-            if(border > 0.0f) {
-                float inner = saturate(0.5f - (d + border) / aa);
-                color.a *= max(0.0f, outer - inner);
-            } else {
-                color.a *= outer;
-            }
-        } else {
-            float blur = max(input.shape.w, 0.0001f);
-            color.a *= 1.0f - smoothstep(0.0f, 1.0f, saturate(d / blur));
-        }
-    }
-    return color;
+    return lerp(input.color, sampled * input.color, input.texWeight);
 }
 )HLSL";
 
@@ -423,11 +389,19 @@ D3D11_ReleaseInternalTarget(void)
         g_render.internal_rtv = NULL;
     }
 
+    if(g_render.msaa_texture)
+    {
+        ID3D11Texture2D_Release(g_render.msaa_texture);
+        g_render.msaa_texture = NULL;
+    }
+
     if(g_render.internal_texture)
     {
         ID3D11Texture2D_Release(g_render.internal_texture);
         g_render.internal_texture = NULL;
     }
+
+    g_render.msaa_samples = 0;
 
     if(g_render.depth_dsv)
     {
@@ -452,6 +426,27 @@ D3D11_CreateInternalTarget(ErrorStatus *err)
     // also used to resize: drop the previous resources first.
     D3D11_ReleaseInternalTarget();
 
+    U32 sample_count = 1;
+#if APP_MSAA_4
+    UINT color_quality_levels = 0;
+    UINT depth_quality_levels = 0;
+    if(SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(g_render.device,
+                                                           DXGI_FORMAT_R8G8B8A8_UNORM,
+                                                           R_MSAA_SAMPLE_COUNT,
+                                                           &color_quality_levels)) &&
+       color_quality_levels > 0 &&
+       SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(g_render.device,
+                                                           DXGI_FORMAT_D24_UNORM_S8_UINT,
+                                                           R_MSAA_SAMPLE_COUNT,
+                                                           &depth_quality_levels)) &&
+       depth_quality_levels > 0)
+    {
+        sample_count = R_MSAA_SAMPLE_COUNT;
+    }
+#endif
+
+    // Resolved target: always non-MSAA, used as blit/screenshot SRV and as the
+    // render target directly when MSAA is disabled or unavailable.
     D3D11_TEXTURE2D_DESC desc = {};
     desc.Width = g_render.render_width;
     desc.Height = g_render.render_height;
@@ -471,19 +466,46 @@ D3D11_CreateInternalTarget(ErrorStatus *err)
         goto fail;
     }
 
-    hr = ID3D11Device_CreateRenderTargetView(g_render.device, (ID3D11Resource *)g_render.internal_texture, NULL, &g_render.internal_rtv);
-    if(FAILED(hr))
-    {
-        ErrorStatus_SetHRESULT(err, ErrorCode_D3D11_CreateInternalTarget, hr,
-                               "CreateRenderTargetView(internal target) failed");
-        goto fail;
-    }
-
     hr = ID3D11Device_CreateShaderResourceView(g_render.device, (ID3D11Resource *)g_render.internal_texture, NULL, &g_render.internal_srv);
     if(FAILED(hr))
     {
         ErrorStatus_SetHRESULT(err, ErrorCode_D3D11_CreateInternalTarget, hr,
                                "CreateShaderResourceView(internal target) failed");
+        goto fail;
+    }
+
+    if(sample_count > 1)
+    {
+        D3D11_TEXTURE2D_DESC msaa_desc = {};
+        msaa_desc.Width = g_render.render_width;
+        msaa_desc.Height = g_render.render_height;
+        msaa_desc.MipLevels = 1;
+        msaa_desc.ArraySize = 1;
+        msaa_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        msaa_desc.SampleDesc.Count = sample_count;
+        msaa_desc.SampleDesc.Quality = 0;
+        msaa_desc.Usage = D3D11_USAGE_DEFAULT;
+        msaa_desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+        hr = ID3D11Device_CreateTexture2D(g_render.device, &msaa_desc, NULL, &g_render.msaa_texture);
+        if(FAILED(hr))
+        {
+            Log_WriteF(LogLevel_Warn,
+                       "MSAA x%u target creation failed (hr=0x%08X); falling back to 1x",
+                       (unsigned)sample_count, (unsigned)hr);
+            sample_count = 1;
+        }
+    }
+
+    ID3D11Resource *rt_resource = sample_count > 1
+                                       ? (ID3D11Resource *)g_render.msaa_texture
+                                       : (ID3D11Resource *)g_render.internal_texture;
+    hr = ID3D11Device_CreateRenderTargetView(g_render.device, rt_resource, NULL, &g_render.internal_rtv);
+    if(FAILED(hr))
+    {
+        ErrorStatus_SetHRESULT(err, ErrorCode_D3D11_CreateInternalTarget, hr,
+                               "CreateRenderTargetView(internal target, sample %u) failed",
+                               (unsigned)sample_count);
         goto fail;
     }
 
@@ -494,7 +516,8 @@ D3D11_CreateInternalTarget(ErrorStatus *err)
         depth_desc.MipLevels = 1;
         depth_desc.ArraySize = 1;
         depth_desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-        depth_desc.SampleDesc.Count = 1;
+        depth_desc.SampleDesc.Count = sample_count;
+        depth_desc.SampleDesc.Quality = 0;
         depth_desc.Usage = D3D11_USAGE_DEFAULT;
         depth_desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
 
@@ -502,7 +525,8 @@ D3D11_CreateInternalTarget(ErrorStatus *err)
         if(FAILED(hr))
         {
             ErrorStatus_SetHRESULT(err, ErrorCode_D3D11_CreateInternalTarget, hr,
-                                   "CreateTexture2D(depth target) failed");
+                                   "CreateTexture2D(depth target, sample %u) failed",
+                                   (unsigned)sample_count);
             goto fail;
         }
     }
@@ -514,6 +538,8 @@ D3D11_CreateInternalTarget(ErrorStatus *err)
                                "CreateDepthStencilView(depth target) failed");
         goto fail;
     }
+
+    g_render.msaa_samples = sample_count;
 
     Tele_PopFunc();
     return true;
@@ -689,11 +715,8 @@ D3D11_CreateTexturePipeline(ErrorStatus *err)
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,    0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT,        0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT,    0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 48, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 4, DXGI_FORMAT_R32_FLOAT,        0, 64, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
-    HRESULT hr = ID3D11Device_CreateInputLayout(g_render.device, elements, 7,
+    HRESULT hr = ID3D11Device_CreateInputLayout(g_render.device, elements, 4,
                                                 ID3D10Blob_GetBufferPointer(vs_blob),
                                                 ID3D10Blob_GetBufferSize(vs_blob), &layout);
     if(FAILED(hr))
@@ -1092,6 +1115,10 @@ D3D11_Init(HWND hwnd, ErrorStatus *err)
         ErrorStatus_AddContext(err, "D3D11_Init");
         goto cleanup;
     }
+
+    Log_WriteF(LogLevel_Info, "[render] internal target %ux%u msaa=%ux",
+               (unsigned)g_render.render_width, (unsigned)g_render.render_height,
+               (unsigned)g_render.msaa_samples);
 
     if(!D3D11_CreateShadersAndGeometry(err))
     {
@@ -1698,6 +1725,7 @@ D3D11_Shutdown()
     SAFE_RELEASE(g_render.depth_texture, ID3D11Texture2D);
     SAFE_RELEASE(g_render.internal_srv, ID3D11ShaderResourceView);
     SAFE_RELEASE(g_render.internal_rtv, ID3D11RenderTargetView);
+    SAFE_RELEASE(g_render.msaa_texture, ID3D11Texture2D);
     SAFE_RELEASE(g_render.internal_texture, ID3D11Texture2D);
     SAFE_RELEASE(g_render.display_rtv, ID3D11RenderTargetView);
     SAFE_RELEASE(g_render.swap_chain, IDXGISwapChain);
@@ -1727,6 +1755,17 @@ D3D11_DrawAndPresent(R_DrawList *dl, B8 sync_present)
 
     D3D11_DrawDrawList(dl);
 
+    // Unbind the render target before resolving and before using the resolved
+    // texture as the blit source.
+    ID3D11DeviceContext_OMSetRenderTargets(g_render.context, 0, NULL, NULL);
+    if(g_render.msaa_texture)
+    {
+        ID3D11DeviceContext_ResolveSubresource(g_render.context,
+                                               (ID3D11Resource *)g_render.internal_texture, 0,
+                                               (ID3D11Resource *)g_render.msaa_texture, 0,
+                                               DXGI_FORMAT_R8G8B8A8_UNORM);
+    }
+
     // A failed resize leaves no display target; skip the display pass instead
     // of binding null and presenting garbage.
     if(!g_render.display_rtv)
@@ -1734,8 +1773,6 @@ D3D11_DrawAndPresent(R_DrawList *dl, B8 sync_present)
         return;
     }
 
-    // Unbind the SRV target before using it as a texture for the display pass.
-    ID3D11DeviceContext_OMSetRenderTargets(g_render.context, 0, NULL, NULL);
     ID3D11DeviceContext_PSSetShaderResources(g_render.context, 0, 1, &g_render.internal_srv);
     ID3D11DeviceContext_OMSetRenderTargets(g_render.context, 1, &g_render.display_rtv, NULL);
 

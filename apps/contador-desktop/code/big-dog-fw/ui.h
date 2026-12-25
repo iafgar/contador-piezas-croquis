@@ -482,10 +482,6 @@ struct UI_Box
     void *custom_draw_user;
     Vec4F32 text_color;
     Vec4F32 border_color;
-    F32 corner_radius;
-    F32 shadow_blur;
-    F32 shadow_offset_y;
-    F32 shadow_alpha;
     UI_TextAlign text_align;
     UI_VAlign text_valign;
     F32 text_scale;
@@ -540,7 +536,6 @@ typedef struct UI_Style
     F32 text_scale;
     U32 font_size;
     F32 opacity;
-    F32 corner_radius;
 } UI_Style;
 
 function UI_Style
@@ -564,7 +559,6 @@ UI_StyleDefault(void)
     s.text_scale = 1.0f;
     s.font_size = g_ui_default_font_size;
     s.opacity = 1.0f;
-    s.corner_radius = 0.0f;
     return s;
 }
 
@@ -607,14 +601,6 @@ typedef struct UI_BoxOpt
     B32 has_font_size;
     F32 opacity;
     B32 has_opacity;
-    F32 corner_radius;
-    B32 has_corner_radius;
-    F32 shadow_blur;
-    B32 has_shadow_blur;
-    F32 shadow_offset_y;
-    B32 has_shadow_offset_y;
-    F32 shadow_alpha;
-    B32 has_shadow_alpha;
     B32 has_view_size;
     Vec2F32 view_size;
     String8 hover_text;
@@ -1392,18 +1378,6 @@ UI_SetNextCustomDraw(UI_CustomDrawFn *fn, void *user)
 
 function void UI_SetNextTextColor(Vec4F32 color)           { g_ui.next.text_color = color; g_ui.next.has_text_color = true; }
 function void UI_SetNextBorderColor(Vec4F32 color)         { g_ui.next.border_color = color; g_ui.next.has_border_color = true; }
-function void UI_SetNextCornerRadius(F32 radius)          { g_ui.next.corner_radius = radius; g_ui.next.has_corner_radius = true; }
-function void
-UI_SetNextShadow(F32 offset_y, F32 blur, F32 alpha)
-{
-    g_ui.next.shadow_offset_y = offset_y;
-    g_ui.next.has_shadow_offset_y = true;
-    g_ui.next.shadow_blur = blur;
-    g_ui.next.has_shadow_blur = true;
-    g_ui.next.shadow_alpha = alpha;
-    g_ui.next.has_shadow_alpha = true;
-    g_ui.next.flags |= UI_BoxFlag_DrawDropShadow;
-}
 function void UI_SetNextOpacity(F32 opacity)               { g_ui.next.opacity = opacity; g_ui.next.has_opacity = true; }
 function void UI_SetNextTextScale(F32 scale)               { g_ui.next.text_scale = scale; g_ui.next.has_text_scale = true; }
 function void UI_SetNextTextSize(F32 size)                { g_ui.next.font_size = UI_FontSizeClamp(size); g_ui.next.has_font_size = true; }
@@ -1572,10 +1546,6 @@ UI_BoxMakeFromKey(UI_BoxFlags flags, UI_Key key)
     box->custom_draw_user = ui->next.custom_draw_user;
     box->text_color = ui->next.has_text_color ? ui->next.text_color : style->text_color;
     box->border_color = ui->next.has_border_color ? ui->next.border_color : style->border_color;
-    box->corner_radius = ui->next.has_corner_radius ? ui->next.corner_radius : style->corner_radius;
-    box->shadow_blur = ui->next.has_shadow_blur ? ui->next.shadow_blur : 14.0f;
-    box->shadow_offset_y = ui->next.has_shadow_offset_y ? ui->next.shadow_offset_y : 4.0f;
-    box->shadow_alpha = ui->next.has_shadow_alpha ? ui->next.shadow_alpha : 0.30f;
     box->text_align = style->text_align;
     box->hover_text = ui->next.hover_text.len > 0
                           ? String8_CloneZ(ui->frame_arena, ui->next.hover_text)
@@ -3007,15 +2977,12 @@ UI_HoverTextFlush(void)
                         UI_BoxFlag_KeepOnScreen |
                         UI_BoxFlag_DrawBackground |
                         UI_BoxFlag_DrawBorder |
-                        UI_BoxFlag_DrawDropShadow |
                         UI_BoxFlag_Clip);
         UI_SetNextFixedPos(V2(ui->input.mouse.x + UI_Em(0.8f),
                               ui->input.mouse.y + UI_Em(1.0f)));
         UI_SetNextPad(UI_Em(0.3f));
         UI_SetNextBg(V4(0.055f, 0.065f, 0.085f, 0.98f));
         UI_SetNextBorderColor(V4(0.35f, 0.40f, 0.50f, 1.0f));
-        UI_SetNextCornerRadius(4.0f);
-        UI_SetNextShadow(3.0f, 10.0f, 0.28f);
 
         UI_Box *panel = UI_BoxMakeFromKey(0, UI_KeyFromString(ui->tooltip_root->key, S("###hover_text")));
         UI_PushParent(panel);
@@ -3197,8 +3164,7 @@ function void UI_TextLabelDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Font *
 // supplies the final tint (including opacity/hot effects). shared by box
 // backgrounds and, later, canvas world backgrounds.
 function void
-UI_DrawImageRect(R_DrawList *dl, UI_Image *image, Rng2F32 rect, Rng2F32 clip, Vec4F32 tint,
-                 F32 corner_radius)
+UI_DrawImageRect(R_DrawList *dl, UI_Image *image, Rng2F32 rect, Rng2F32 clip, Vec4F32 tint)
 {
     if(!image)
     {
@@ -3249,8 +3215,7 @@ UI_DrawImageRect(R_DrawList *dl, UI_Image *image, Rng2F32 rect, Rng2F32 clip, Ve
                 F32 x = rect.p0.x + (Rng2F32_Width(rect) - w) * 0.5f;
                 F32 y = rect.p0.y + (Rng2F32_Height(rect) - h) * 0.5f;
 
-                R_PushImageRounded(dl, texture, Rng2F32_FromXYWH(x, y, w, h), uv, tint,
-                                   corner_radius);
+                R_PushImage(dl, texture, Rng2F32_FromXYWH(x, y, w, h), uv, tint);
             }
         } break;
 
@@ -3278,7 +3243,7 @@ UI_DrawImageRect(R_DrawList *dl, UI_Image *image, Rng2F32 rect, Rng2F32 clip, Ve
 
         default:
         {
-            R_PushImageRounded(dl, texture, rect, uv, tint, corner_radius);
+            R_PushImage(dl, texture, rect, uv, tint);
         } break;
     }
 
@@ -3305,7 +3270,7 @@ UI_DrawImageBox(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip)
     }
     tint = UI_ColorOpacity(tint, box->opacity);
 
-    UI_DrawImageRect(dl, image, rect, clip, tint, box->corner_radius);
+    UI_DrawImageRect(dl, image, rect, clip, tint);
 }
 
 function void
@@ -3344,9 +3309,9 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
     if(box->flags & UI_BoxFlag_DrawDropShadow)
     {
         R_SetClip(dl, clip);
-        Vec4F32 shadow_color = UI_ColorOpacity(V4(0.0f, 0.0f, 0.0f, box->shadow_alpha), box->opacity);
-        R_PushSoftShadow(dl, rect, box->corner_radius, box->shadow_offset_y, box->shadow_blur,
-                         shadow_color);
+        Rng2F32 shadow = Rng2F32_FromXYWH(rect.p0.x + 4.0f, rect.p0.y + 6.0f,
+                                         Rng2F32_Width(rect), Rng2F32_Height(rect));
+        R_PushRect(dl, shadow, UI_ColorOpacity(V4(0.0f, 0.0f, 0.0f, 0.30f), box->opacity));
     }
 
     R_SetClip(dl, child_clip);
@@ -3354,14 +3319,7 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
     //- background
     if((box->flags & UI_BoxFlag_DrawBackground) && box->background.has_color)
     {
-        if(box->corner_radius > 0.0f)
-        {
-            R_PushRoundRect(dl, rect, box->corner_radius, bg);
-        }
-        else
-        {
-            R_PushRect(dl, rect, bg);
-        }
+        R_PushRect(dl, rect, bg);
     }
 
     //- image (icons, nine-slice panels, sprites, box background images)
@@ -3418,19 +3376,12 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
     if(box->flags & UI_BoxFlag_DrawBorder)
     {
         Vec4F32 border = UI_ColorOpacity(box->border_color, box->opacity);
-        if(box->corner_radius > 0.0f)
-        {
-            R_PushRoundRectOutline(dl, rect, box->corner_radius, 1.0f, border);
-        }
-        else
-        {
-            F32 w = Rng2F32_Width(rect);
-            F32 h = Rng2F32_Height(rect);
-            R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p0.y, w, 1.0f), border);
-            R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p1.y - 1.0f, w, 1.0f), border);
-            R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p0.y, 1.0f, h), border);
-            R_PushRect(dl, Rng2F32_FromXYWH(rect.p1.x - 1.0f, rect.p0.y, 1.0f, h), border);
-        }
+        F32 w = Rng2F32_Width(rect);
+        F32 h = Rng2F32_Height(rect);
+        R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p0.y, w, 1.0f), border);
+        R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p1.y - 1.0f, w, 1.0f), border);
+        R_PushRect(dl, Rng2F32_FromXYWH(rect.p0.x, rect.p0.y, 1.0f, h), border);
+        R_PushRect(dl, Rng2F32_FromXYWH(rect.p1.x - 1.0f, rect.p0.y, 1.0f, h), border);
     }
 
     //- resize grip: three little bars in the bottom-right corner
@@ -3456,20 +3407,12 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
 
         if(!Rng2F32_IsEmpty(inner))
         {
-            if(box->corner_radius > 0.0f)
-            {
-                R_PushRoundRectOutline(dl, inner, Max(0.0f, box->corner_radius - 1.0f), 1.0f,
-                                       focus_color);
-            }
-            else
-            {
-                F32 iw = Rng2F32_Width(inner);
-                F32 ih = Rng2F32_Height(inner);
-                R_PushRect(dl, Rng2F32_FromXYWH(inner.p0.x, inner.p0.y, iw, 1.0f), focus_color);
-                R_PushRect(dl, Rng2F32_FromXYWH(inner.p0.x, inner.p1.y - 1.0f, iw, 1.0f), focus_color);
-                R_PushRect(dl, Rng2F32_FromXYWH(inner.p0.x, inner.p0.y, 1.0f, ih), focus_color);
-                R_PushRect(dl, Rng2F32_FromXYWH(inner.p1.x - 1.0f, inner.p0.y, 1.0f, ih), focus_color);
-            }
+            F32 iw = Rng2F32_Width(inner);
+            F32 ih = Rng2F32_Height(inner);
+            R_PushRect(dl, Rng2F32_FromXYWH(inner.p0.x, inner.p0.y, iw, 1.0f), focus_color);
+            R_PushRect(dl, Rng2F32_FromXYWH(inner.p0.x, inner.p1.y - 1.0f, iw, 1.0f), focus_color);
+            R_PushRect(dl, Rng2F32_FromXYWH(inner.p0.x, inner.p0.y, 1.0f, ih), focus_color);
+            R_PushRect(dl, Rng2F32_FromXYWH(inner.p1.x - 1.0f, inner.p0.y, 1.0f, ih), focus_color);
         }
     }
 
@@ -5401,7 +5344,7 @@ UI_CanvasDrawInternal(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, v
         {
             R_SetClip(dl, image_clip);
             UI_DrawImageRect(dl, &state->background.image, world_screen,
-                             image_clip, state->background.image.tint, 0.0f);
+                             image_clip, state->background.image.tint);
         }
         R_SetClip(dl, clip);
     }
@@ -5897,8 +5840,6 @@ UI_PopupBegin(UI_Key key, Vec2F32 anchor_position)
     UI_SetNextPad(0.0f);
     UI_SetNextBg(V4(0.080f, 0.090f, 0.110f, 1.0f));
     UI_SetNextBorderColor(V4(0.30f, 0.35f, 0.43f, 1.0f));
-    UI_SetNextCornerRadius(6.0f);
-    UI_SetNextShadow(5.0f, 16.0f, 0.32f);
 
     UI_Box *panel = UI_BoxMakeFromKey(0, key);
     UI_PushParent(panel);
@@ -5951,14 +5892,11 @@ UI_TooltipBegin(void)
                     UI_BoxFlag_KeepOnScreen |
                     UI_BoxFlag_DrawBackground |
                     UI_BoxFlag_DrawBorder |
-                    UI_BoxFlag_DrawDropShadow |
                     UI_BoxFlag_Clip);
     UI_SetNextFixedPos(V2(ui->input.mouse.x + UI_Em(0.8f), ui->input.mouse.y + UI_Em(1.0f)));
     UI_SetNextPad(UI_Em(0.3f));
     UI_SetNextBg(V4(0.055f, 0.065f, 0.085f, 0.98f));
     UI_SetNextBorderColor(V4(0.35f, 0.40f, 0.50f, 1.0f));
-    UI_SetNextCornerRadius(4.0f);
-    UI_SetNextShadow(3.0f, 10.0f, 0.28f);
 
     // unique key per tooltip built in this frame: two manual tooltips in one
     // frame must not collide in the box cache
@@ -6022,11 +5960,9 @@ UI_MenuPanelMake(UI_Key key, Vec2F32 at, F32 width)
                     UI_BoxFlag_DrawDropShadow |
                     UI_BoxFlag_Clip);
     UI_SetNextFixedPos(at);
-    UI_SetNextPad(UI_Em(0.25f));
+    UI_SetNextPad(0.0f);
     UI_SetNextBg(V4(0.080f, 0.090f, 0.110f, 1.0f));
     UI_SetNextBorderColor(V4(0.30f, 0.35f, 0.43f, 1.0f));
-    UI_SetNextCornerRadius(6.0f);
-    UI_SetNextShadow(5.0f, 16.0f, 0.32f);
 
     UI_Box *panel = UI_BoxMakeFromKey(0, key);
     panel->pref_size[Axis2_X] = UI_Px(width, 1.0f);
@@ -6071,7 +6007,6 @@ UI_MenuBegin(UI_Key key)
 
     UI_Box *panel = UI_PopupBegin(key, ui->menu_anchor);
     panel->pref_size[Axis2_X] = UI_Px(UI_MENU_WIDTH, 1.0f);
-    panel->padding = UI_PaddingAll(UI_Em(0.25f));
     ui->menu_panel = panel;
 
     return true;
@@ -6109,7 +6044,6 @@ UI_MenuItem(String8 label, B8 enabled, String8 shortcut)
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Px(UI_MENU_ITEM_HEIGHT, 1.0f));
     UI_SetNextPad(UI_Em(0.4f));
-    UI_SetNextCornerRadius(4.0f);
     UI_SetNextBg(V4(0.110f, 0.120f, 0.145f, 1.0f));
 
     UI_BoxFlags flags = UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawText | UI_BoxFlag_DrawHotEffects;
@@ -6169,7 +6103,6 @@ UI_MenuSubmenuBegin(String8 label)
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Px(UI_MENU_ITEM_HEIGHT, 1.0f));
     UI_SetNextPad(UI_Em(0.4f));
-    UI_SetNextCornerRadius(4.0f);
     UI_SetNextBg(V4(0.110f, 0.120f, 0.145f, 1.0f));
 
     UI_Box *item = UI_BoxMake(UI_BoxFlag_Clickable |
@@ -6584,7 +6517,6 @@ UI_TableNav(U32 *selected, U32 row_count, U32 page_size)
 #define UI_Bg(v)              DeferLoop((UI_PushStyle(), UI_TopStyle()->bg = (v)), UI_PopStyle())
 #define UI_TextColor(v)       DeferLoop((UI_PushStyle(), UI_TopStyle()->text_color = (v)), UI_PopStyle())
 #define UI_BorderColor(v)     DeferLoop((UI_PushStyle(), UI_TopStyle()->border_color = (v)), UI_PopStyle())
-#define UI_CornerRadius(v)    DeferLoop((UI_PushStyle(), UI_TopStyle()->corner_radius = (v)), UI_PopStyle())
 #define UI_Pad(v)             DeferLoop((UI_PushStyle(), UI_TopStyle()->padding = UI_PaddingAll(v)), UI_PopStyle())
 #define UI_Padding(v)         DeferLoop((UI_PushStyle(), UI_TopStyle()->padding = (v)), UI_PopStyle())
 #define UI_Gap(v)             DeferLoop((UI_PushStyle(), UI_TopStyle()->child_gap = (v)), UI_PopStyle())

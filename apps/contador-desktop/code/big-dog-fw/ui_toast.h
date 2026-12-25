@@ -125,8 +125,6 @@ UI_ToastQueue_Draw(UI_ToastQueue *queue, U64 now_ms)
 
             UI_SetNextFlags(UI_BoxFlag_PointerPassthrough);
             UI_SetNextPadding(UI_InsetsMake(14.0f, 9.0f, 14.0f, 9.0f));
-            UI_SetNextCornerRadius(Theme_Radius_Md);
-            UI_SetNextShadow(4.0f, 14.0f, 0.28f);
             UI_SetNextBg(Theme_Panel2);
             UI_SetNextBorderColor(accent);
             UI_SetNextTextColor(Theme_Text);

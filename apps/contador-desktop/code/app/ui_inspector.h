@@ -327,7 +327,6 @@ UiInspector_BuildCroquis(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *cr
             UI_SetNextLayoutKind(UI_Layout_Column);
             UI_SetNextAlign(Axis2_X, UI_Align_Center);
             UI_SetNextGap(1.0f);
-            UI_SetNextCornerRadius(Theme_Radius_Sm);
             UI_SetNextBg(Theme_Panel2);
             UI_SetNextBorderColor(Theme_Line);
             UI_TextSize(12.0f)

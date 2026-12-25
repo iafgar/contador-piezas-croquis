@@ -55,7 +55,6 @@ UI_LabeledTextInput(UI_Key key, UI_TextEdit *edit, UI_FieldOpt opt)
             }
         }
         UI_SetNextBorderColor(opt.invalid ? Theme_Danger : Theme_Line);
-        UI_SetNextCornerRadius(Theme_Radius_Sm);
         UI_TextSize(opt.input_size)
         {
             UI_TextColor(Theme_Text)

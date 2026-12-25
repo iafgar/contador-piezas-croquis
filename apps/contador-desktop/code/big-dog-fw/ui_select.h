@@ -76,7 +76,6 @@ UI_Select(UI_Key key, String8 trigger_label, const UI_SelectOption *options,
                 UI_SetNextPrefSize(Axis2_X, UI_Px(opt.width, 0.0f));
                 UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
                 UI_SetNextPadding(UI_InsetsMake(opt.pad_x, opt.pad_y, opt.pad_x, opt.pad_y));
-                UI_SetNextCornerRadius(Theme_Radius_Sm);
                 UI_SetNextBg(selected ? Theme_Alpha(Theme_Accent, 0.16f)
                                       : Theme_Alpha(Theme_Panel, 0.0f));
                 UI_SetNextBorderColor(selected ? Theme_Alpha(Theme_Accent, 0.55f)
