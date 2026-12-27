@@ -60,9 +60,9 @@ UiShell_Breadcrumb(Arena *arena, Doc *doc)
 }
 
 function void
-UiShell_Topbar(App *app, AppUiAction *action)
+UiShell_Topbar(ContadorApp *app, ContadorUiAction *action)
 {
-    Doc *doc = App_ActiveDoc(app);
+    Doc *doc = Contador_ActiveDoc(app);
 
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Px(58.0f, 1.0f));
@@ -117,19 +117,19 @@ UiShell_Topbar(App *app, AppUiAction *action)
         UI_SetNextHoverText(S("Agrupa piezas por clave o referencia (hito 9)."));
         if(UI_SigClicked(Theme_ButtonGhost(S("Repetidas##top_rep"), false)))
         {
-            action->kind = AppAction_ShowRepetidas;
+            action->kind = ContadorAction_ShowRepetidas;
         }
 
         UI_SetNextHoverText(S("Guardar y compactar (Ctrl+S)"));
         if(UI_SigClicked(Theme_ButtonPrimary(S("Guardar##top_save"), doc == null)))
         {
-            action->kind = AppAction_Save;
+            action->kind = ContadorAction_Save;
         }
 
         UI_SetNextHoverText(S("Exportar una copia CBOR limpia"));
         if(UI_SigClicked(Theme_ButtonNeutral(S("Exportar##top_export"), doc == null)))
         {
-            action->kind = AppAction_Export;
+            action->kind = ContadorAction_Export;
         }
 
         if(doc)
@@ -171,10 +171,10 @@ UiShell_Topbar(App *app, AppUiAction *action)
 }
 
 function void
-UiShell_Tabs(App *app, AppUiAction *action)
+UiShell_Tabs(ContadorApp *app, ContadorUiAction *action)
 {
     UI_TabStripOpt opt = UI_TabStripOptDefault();
-    UI_Box *strip = UI_TabStripBegin(UI_KeyFromCString("###tab_strip"), opt);
+    UI_Box *strip = UI_TabStripBegin(UI_KeyFromCString("###tab_strip"), opt, &app->tab_strip);
     {
         UI_Box *tabs = UI_TabStripScrollBegin(UI_KeyFromString(strip->key, S("###tabs_scroll")));
 
@@ -195,7 +195,7 @@ UiShell_Tabs(App *app, AppUiAction *action)
             Doc *doc = &app->docs[i];
             B8 active = (i == app->active_doc);
 
-            String8 base = App_PathBasename(doc->path);
+            String8 base = Contador_PathBasename(doc->path);
             String8 label = base;
             if(base.len > 26)
             {
@@ -205,6 +205,7 @@ UiShell_Tabs(App *app, AppUiAction *action)
             UI_TabItemOpt item = {};
             item.label = label;
             item.active = active;
+            item.closable = true;
             item.show_dot = (doc->save.state != DocSaveState_Saved);
             item.dot_color = UiShell_SaveColor(doc->save.state);
 
@@ -214,12 +215,12 @@ UiShell_Tabs(App *app, AppUiAction *action)
             UI_TabItemResult tab = UI_TabItem(tab_key, item);
             if(UI_SigClicked(tab.sig))
             {
-                action->kind = AppAction_SwitchTab;
+                action->kind = ContadorAction_SwitchTab;
                 action->index = i;
             }
             if(tab.close_clicked)
             {
-                action->kind = AppAction_CloseDoc;
+                action->kind = ContadorAction_CloseDoc;
                 action->index = i;
             }
         }
@@ -229,22 +230,36 @@ UiShell_Tabs(App *app, AppUiAction *action)
         UI_SetNextHoverText(S("Nuevo documento (.cbor)"));
         if(UI_SigClicked(Theme_ButtonGhost(S("+##tab_new"), false)))
         {
-            action->kind = AppAction_NewDoc;
+            action->kind = ContadorAction_NewDoc;
         }
 
         UI_SetNextHoverText(S("Abrir documento .cbor (Ctrl+O)"));
         if(UI_SigClicked(Theme_ButtonGhost(S("Abrir...##tab_open"), false)))
         {
-            action->kind = AppAction_OpenDialog;
+            action->kind = ContadorAction_OpenDialog;
         }
     }
-    UI_TabStripEnd();
+    UI_TabStripResult strip_result = UI_TabStripEnd();
+    if(action->kind == ContadorAction_None)
+    {
+        if(strip_result.activate_index >= 0)
+        {
+            action->kind = ContadorAction_SwitchTab;
+            action->index = (U32)strip_result.activate_index;
+        }
+        else if(strip_result.move_from >= 0 && strip_result.move_to >= 0)
+        {
+            action->kind = ContadorAction_MoveTab;
+            action->index = (U32)strip_result.move_from;
+            action->index2 = (U32)strip_result.move_to;
+        }
+    }
 }
 
 function void
-UiShell_EmptyHost(App *app, AppUiAction *action)
+UiShell_EmptyHost(ContadorApp *app, ContadorUiAction *action)
 {
-    Doc *doc = App_ActiveDoc(app);
+    Doc *doc = Contador_ActiveDoc(app);
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Fill(1.0f, 1.0f));
     UI_SetNextPad(0.0f);
@@ -290,15 +305,15 @@ UiShell_EmptyHost(App *app, AppUiAction *action)
                 {
                     if(UI_SigClicked(Theme_ButtonPrimary(S("Nuevo##welcome_new"), false)))
                     {
-                        action->kind = AppAction_NewDoc;
+                        action->kind = ContadorAction_NewDoc;
                     }
                     if(UI_SigClicked(Theme_ButtonNeutral(S("Abrir...##welcome_open"), false)))
                     {
-                        action->kind = AppAction_OpenDialog;
+                        action->kind = ContadorAction_OpenDialog;
                     }
                     if(UI_SigClicked(Theme_ButtonGhost(S("Cargar ejemplo##welcome_example"), false)))
                     {
-                        action->kind = AppAction_ShowExample;
+                        action->kind = ContadorAction_ShowExample;
                     }
                 }
             }
@@ -332,12 +347,12 @@ UiShell_EmptyHost(App *app, AppUiAction *action)
 }
 
 function void
-UiShell_CenterWork(App *app, AppUiAction *action)
+UiShell_CenterWork(ContadorApp *app, ContadorUiAction *action)
 {
-    Doc *doc = App_ActiveDoc(app);
+    Doc *doc = Contador_ActiveDoc(app);
     Edificio *e = null;
     Bloque *b = null;
-    Croquis *croquis = App_SelectedCroquis(doc, &e, &b);
+    Croquis *croquis = Contador_SelectedCroquis(doc, &e, &b);
 
     UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
@@ -360,7 +375,7 @@ UiShell_CenterWork(App *app, AppUiAction *action)
 }
 
 function void
-UiShell_Body(App *app, AppUiAction *action)
+UiShell_Body(ContadorApp *app, ContadorUiAction *action)
 {
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Fill(1.0f, 1.0f));
@@ -378,28 +393,28 @@ UiShell_Body(App *app, AppUiAction *action)
 }
 
 function void
-UiShell_Confirm(App *app, AppUiAction *action)
+UiShell_Confirm(ContadorApp *app, ContadorUiAction *action)
 {
     // Ignore any action captured behind the modal this frame.
     *action = {};
     UI_ModalResult result = UI_ConfirmDialog(
         UI_KeyFromCString("###confirm_modal"),
-        App_TextView(app->confirm.title, app->confirm.title_len),
-        App_TextView(app->confirm.message, app->confirm.message_len),
-        App_TextView(app->confirm.confirm_label, app->confirm.confirm_len),
-        App_TextView(app->confirm.cancel_label, app->confirm.cancel_len));
+        Contador_TextView(app->confirm.title, app->confirm.title_len),
+        Contador_TextView(app->confirm.message, app->confirm.message_len),
+        Contador_TextView(app->confirm.confirm_label, app->confirm.confirm_len),
+        Contador_TextView(app->confirm.cancel_label, app->confirm.cancel_len));
     if(result == UI_ModalResult_Accept)
     {
-        action->kind = AppAction_ConfirmAccept;
+        action->kind = ContadorAction_ConfirmAccept;
     }
     else if(result == UI_ModalResult_Cancel)
     {
-        action->kind = AppAction_ConfirmCancel;
+        action->kind = ContadorAction_ConfirmCancel;
     }
 }
 
 function void
-UI_ShellBuild(App *app, U64 now_ms, AppUiAction *action)
+UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
 {
     *action = {};
 

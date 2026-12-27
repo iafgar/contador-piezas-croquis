@@ -6,7 +6,7 @@
 #include "app.h"
 
 function void
-UiInspector_EnsureEdits(App *app, Doc *doc, Croquis *croquis, Pieza *pieza)
+UiInspector_EnsureEdits(ContadorApp *app, Doc *doc, Croquis *croquis, Pieza *pieza)
 {
     InspectorEdits *ed = &app->inspector;
     if(ed->inited && ed->doc_id == doc->id && ed->croquis_id == croquis->id &&
@@ -35,7 +35,7 @@ UiInspector_EnsureEdits(App *app, Doc *doc, Croquis *croquis, Pieza *pieza)
 }
 
 function B8
-UiInspector_TextField(App *app, Doc *doc, String8 label, B8 required, UI_TextEdit *edit,
+UiInspector_TextField(ContadorApp *app, Doc *doc, String8 label, B8 required, UI_TextEdit *edit,
                       UI_Key key, FixStr256 *dst, B8 invalid, InspectorField field, U64 now_ms)
 {
     UI_FieldOpt opt = UI_FieldOptDefault();
@@ -45,7 +45,7 @@ UiInspector_TextField(App *app, Doc *doc, String8 label, B8 required, UI_TextEdi
     UI_Signal sig = UI_LabeledTextInput(key, edit, opt);
     if(app->inspector.focus_request == field && sig.box)
     {
-        g_ui.focus_key = sig.box->key;
+        UI_FocusSet(sig.box->key);
         app->inspector.focus_request = InspField_None;
     }
     String8 view = String8Buffer_View(&edit->text);
@@ -63,7 +63,7 @@ function void
 UiInspector_PieceThumb(Doc *doc, Croquis *croquis, Pieza *pieza)
 {
     Asset *asset = Model_FindAsset(&doc->model, croquis->asset_id);
-    R_Texture *tex = App_TextureLookup(doc, croquis->asset_id);
+    R_Texture *tex = Contador_TextureLookup(doc, croquis->asset_id);
     Rng2F32 uv = {};
     if(tex && asset)
     {
@@ -94,7 +94,7 @@ UiInspector_MissingList(Arena *arena, const char **names, const B8 *missing, U32
 }
 
 function void
-UiInspector_PlantaSelector(App *app, Doc *doc, Edificio *e, Croquis *croquis, AppUiAction *action,
+UiInspector_PlantaSelector(ContadorApp *app, Doc *doc, Edificio *e, Croquis *croquis, ContadorUiAction *action,
                            U64 now_ms)
 {
     (void)app;
@@ -122,14 +122,14 @@ UiInspector_PlantaSelector(App *app, Doc *doc, Edificio *e, Croquis *croquis, Ap
                                        croquis->planta_id, opt);
     if(picked.changed)
     {
-        action->kind = AppAction_SetCroquisPlanta;
+        action->kind = ContadorAction_SetCroquisPlanta;
         action->id = picked.value;
     }
 }
 
 function void
-UiInspector_BuildPiece(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croquis, Pieza *pieza,
-                       AppUiAction *action)
+UiInspector_BuildPiece(ContadorApp *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croquis, Pieza *pieza,
+                       ContadorUiAction *action)
 {
     (void)e;
     (void)b;
@@ -165,7 +165,7 @@ UiInspector_BuildPiece(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croq
         UI_SetNextHoverText(S("Eliminar pieza (Supr)"));
         if(UI_SigClicked(Ui_SmallButtonDanger(S("Eliminar##insp_del_piece"), false)))
         {
-            action->kind = AppAction_RequestDeletePieza;
+            action->kind = ContadorAction_RequestDeletePieza;
             action->id = croquis->id;
             action->id2 = pieza->id;
         }
@@ -284,15 +284,15 @@ UiInspector_BuildPiece(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croq
     {
         if(UI_SigClicked(Theme_ButtonPrimary(S("Guardar ficha##insp_save_piece"), false)))
         {
-            action->kind = AppAction_SavePieza;
+            action->kind = ContadorAction_SavePieza;
         }
     }
     Ui_HintText(S("Guardar ficha recorta espacios y valida los campos obligatorios y opcionales."));
 }
 
 function void
-UiInspector_BuildCroquis(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croquis,
-                         AppUiAction *action)
+UiInspector_BuildCroquis(ContadorApp *app, Doc *doc, Edificio *e, Bloque *b, Croquis *croquis,
+                         ContadorUiAction *action)
 {
     String8 ename = ModelStr512_View(&e->nombre);
     String8 bname = b ? ModelStr512_View(&b->nombre) : S("-");
@@ -325,15 +325,15 @@ UiInspector_BuildCroquis(App *app, Doc *doc, Edificio *e, Bloque *b, Croquis *cr
     {
         if(UI_SigClicked(Ui_SmallButtonPrimary(S("Ubicar en planta##insp_open_cue"), !planta)))
         {
-            action->kind = AppAction_OpenCueEditor;
+            action->kind = ContadorAction_OpenCueEditor;
         }
     }
 }
 
 function void
-UiInspector_Build(App *app, AppUiAction *action)
+UiInspector_Build(ContadorApp *app, ContadorUiAction *action)
 {
-    Doc *doc = App_ActiveDoc(app);
+    Doc *doc = Contador_ActiveDoc(app);
     F32 viewport_w = Rng2F32_Width(g_ui.viewport);
     F32 inspector_w = (viewport_w <= 1250.0f) ? 300.0f : 344.0f;
 

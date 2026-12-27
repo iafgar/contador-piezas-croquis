@@ -7,7 +7,7 @@
 #include "app.h"
 
 function void
-UiTree_OpenMenu(App *app, Doc *doc, TreeNodeKind kind, U64 edificio_id, U64 bloque_id,
+UiTree_OpenMenu(ContadorApp *app, Doc *doc, TreeNodeKind kind, U64 edificio_id, U64 bloque_id,
                 U64 croquis_id, U64 planta_id, Vec2F32 mouse)
 {
     app->tree_menu.open = true;
@@ -17,19 +17,19 @@ UiTree_OpenMenu(App *app, Doc *doc, TreeNodeKind kind, U64 edificio_id, U64 bloq
     app->tree_menu.bloque_id = bloque_id;
     app->tree_menu.croquis_id = croquis_id;
     app->tree_menu.planta_id = planta_id;
-    UI_MenuOpen(App_TreeMenuKey(), mouse);
+    UI_MenuOpen(Contador_TreeMenuKey(), mouse);
 }
 
 function void
-UiTree_BuildContextMenu(App *app, AppUiAction *action)
+UiTree_BuildContextMenu(ContadorApp *app, ContadorUiAction *action)
 {
     if(!app || !action || !app->tree_menu.open) return;
-    Doc *doc = App_ActiveDoc(app);
+    Doc *doc = Contador_ActiveDoc(app);
     TreeContextMenu *menu = &app->tree_menu;
     if(!doc || menu->doc_id != doc->id)
     {
         app->tree_menu = {};
-        if(UI_KeyMatch(g_ui.open_popup_key, App_TreeMenuKey())) UI_MenuClose();
+        if(UI_KeyMatch(g_ui.open_popup_key, Contador_TreeMenuKey())) UI_MenuClose();
         return;
     }
 
@@ -50,24 +50,24 @@ UiTree_BuildContextMenu(App *app, AppUiAction *action)
             Edificio *e = null;
             Bloque *b = null;
             Croquis *c = null;
-            valid = App_FindCroquisRef(doc, menu->croquis_id, &e, &b, &c);
+            valid = Contador_FindCroquisRef(doc, menu->croquis_id, &e, &b, &c);
         } break;
         case TreeNode_Planta:
         {
             Edificio *e = null;
             Planta *p = null;
-            valid = App_FindPlantaRef(doc, menu->planta_id, &e, &p);
+            valid = Contador_FindPlantaRef(doc, menu->planta_id, &e, &p);
         } break;
         default: break;
     }
     if(!valid)
     {
         app->tree_menu = {};
-        if(UI_KeyMatch(g_ui.open_popup_key, App_TreeMenuKey())) UI_MenuClose();
+        if(UI_KeyMatch(g_ui.open_popup_key, Contador_TreeMenuKey())) UI_MenuClose();
         return;
     }
 
-    if(!UI_MenuBegin(App_TreeMenuKey()))
+    if(!UI_MenuBegin(Contador_TreeMenuKey()))
     {
         app->tree_menu = {};
         return;
@@ -78,26 +78,26 @@ UiTree_BuildContextMenu(App *app, AppUiAction *action)
     {
         if(UI_MenuItem(S("Nuevo bloque"), true, S("")))
         {
-            action->kind = AppAction_AddBloque;
+            action->kind = ContadorAction_AddBloque;
             action->id = menu->edificio_id;
             chosen = true;
         }
         if(UI_MenuItem(S("Nueva planta"), true, S("")))
         {
-            action->kind = AppAction_AddPlanta;
+            action->kind = ContadorAction_AddPlanta;
             action->id = menu->edificio_id;
             chosen = true;
         }
         UI_MenuSeparator();
         if(UI_MenuItem(S("Renombrar"), true, S("F2")))
         {
-            action->kind = AppAction_RenameEdificio;
+            action->kind = ContadorAction_RenameEdificio;
             action->id = menu->edificio_id;
             chosen = true;
         }
         if(UI_MenuItem(S("Eliminar"), true, S("")))
         {
-            action->kind = AppAction_RequestDeleteEdificio;
+            action->kind = ContadorAction_RequestDeleteEdificio;
             action->id = menu->edificio_id;
             chosen = true;
         }
@@ -106,21 +106,21 @@ UiTree_BuildContextMenu(App *app, AppUiAction *action)
     {
         if(UI_MenuItem(S("Añadir croquis"), true, S("")))
         {
-            action->kind = AppAction_AddCroquis;
+            action->kind = ContadorAction_AddCroquis;
             action->id = menu->edificio_id;
             action->id2 = menu->bloque_id;
             chosen = true;
         }
         if(UI_MenuItem(S("Renombrar"), true, S("F2")))
         {
-            action->kind = AppAction_RenameBloque;
+            action->kind = ContadorAction_RenameBloque;
             action->id = menu->edificio_id;
             action->id2 = menu->bloque_id;
             chosen = true;
         }
         if(UI_MenuItem(S("Eliminar"), true, S("")))
         {
-            action->kind = AppAction_RequestDeleteBloque;
+            action->kind = ContadorAction_RequestDeleteBloque;
             action->id = menu->edificio_id;
             action->id2 = menu->bloque_id;
             chosen = true;
@@ -130,13 +130,13 @@ UiTree_BuildContextMenu(App *app, AppUiAction *action)
     {
         if(UI_MenuItem(S("Renombrar"), true, S("F2")))
         {
-            action->kind = AppAction_RenameCroquis;
+            action->kind = ContadorAction_RenameCroquis;
             action->id = menu->croquis_id;
             chosen = true;
         }
         if(UI_MenuItem(S("Eliminar"), true, S("")))
         {
-            action->kind = AppAction_RequestDeleteCroquis;
+            action->kind = ContadorAction_RequestDeleteCroquis;
             action->id = menu->croquis_id;
             chosen = true;
         }
@@ -145,13 +145,13 @@ UiTree_BuildContextMenu(App *app, AppUiAction *action)
     {
         if(UI_MenuItem(S("Editar planta"), true, S("")))
         {
-            action->kind = AppAction_OpenPlantaEditor;
+            action->kind = ContadorAction_OpenPlantaEditor;
             action->id = menu->planta_id;
             chosen = true;
         }
         if(UI_MenuItem(S("Eliminar planta"), true, S("")))
         {
-            action->kind = AppAction_RequestDeletePlanta;
+            action->kind = ContadorAction_RequestDeletePlanta;
             action->id = menu->planta_id;
             chosen = true;
         }
@@ -166,9 +166,9 @@ UiTree_BuildContextMenu(App *app, AppUiAction *action)
 }
 
 function void
-UiTree_Sidebar(App *app, AppUiAction *action)
+UiTree_Sidebar(ContadorApp *app, ContadorUiAction *action)
 {
-    Doc *doc = App_ActiveDoc(app);
+    Doc *doc = Contador_ActiveDoc(app);
     F32 viewport_w = Rng2F32_Width(g_ui.viewport);
     F32 sidebar_w = (viewport_w <= 1250.0f) ? 240.0f : 286.0f;
 
@@ -228,7 +228,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                   app->inline_rename.edificio_id == e->id);
                     if(editing)
                     {
-                        UI_TreeRenameRow(&app->inline_rename.rename, App_InlineRenameKey(), 10.0f, 13.0f, 0.14f, 0.55f);
+                        UI_TreeRenameRow(&app->inline_rename.rename, Contador_InlineRenameKey(), 10.0f, 13.0f, 0.14f, 0.55f);
                     }
                     else
                     {
@@ -242,11 +242,11 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                       doc->ui.sel_edificio == e->id);
                         if(UI_SigClicked(row_sig))
                         {
-                            App_TreeSetEdificioExpanded(doc, e->id,
-                                                        !App_TreeEdificioExpanded(doc, e->id));
+                            Contador_TreeSetEdificioExpanded(doc, e->id,
+                                                        !Contador_TreeEdificioExpanded(doc, e->id));
                             if(!already)
                             {
-                                action->kind = AppAction_SelectEdificio;
+                                action->kind = ContadorAction_SelectEdificio;
                                 action->id = e->id;
                             }
                         }
@@ -255,13 +255,13 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                             UiTree_OpenMenu(app, doc, TreeNode_Edificio, e->id, 0, 0, 0, row_sig.mouse);
                             if(!already)
                             {
-                                action->kind = AppAction_SelectEdificio;
+                                action->kind = ContadorAction_SelectEdificio;
                                 action->id = e->id;
                             }
                         }
                     }
 
-                    if(App_TreeEdificioExpanded(doc, e->id))
+                    if(Contador_TreeEdificioExpanded(doc, e->id))
                     {
                         String8 ckey = String8_Format(g_ui.frame_arena,
                                                       "###tree_edif_children_%llu",
@@ -285,7 +285,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                               app->inline_rename.bloque_id == b->id);
                                 if(editing)
                                 {
-                                    UI_TreeRenameRow(&app->inline_rename.rename, App_InlineRenameKey(), 2.0f, 12.0f, 0.10f, 0.40f);
+                                    UI_TreeRenameRow(&app->inline_rename.rename, Contador_InlineRenameKey(), 2.0f, 12.0f, 0.10f, 0.40f);
                                 }
                                 else
                                 {
@@ -303,11 +303,11 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                                     doc->ui.sel_edificio == e->id);
                                     if(UI_SigClicked(b_sig))
                                     {
-                                        App_TreeSetBloqueExpanded(doc, b->id,
-                                                                  !App_TreeBloqueExpanded(doc, b->id));
+                                        Contador_TreeSetBloqueExpanded(doc, b->id,
+                                                                  !Contador_TreeBloqueExpanded(doc, b->id));
                                         if(!b_already)
                                         {
-                                            action->kind = AppAction_SelectBloque;
+                                            action->kind = ContadorAction_SelectBloque;
                                             action->id = b->id;
                                         }
                                     }
@@ -317,13 +317,13 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                                         0, 0, b_sig.mouse);
                                         if(!b_already)
                                         {
-                                            action->kind = AppAction_SelectBloque;
+                                            action->kind = ContadorAction_SelectBloque;
                                             action->id = b->id;
                                         }
                                     }
                                 }
 
-                                if(App_TreeBloqueExpanded(doc, b->id))
+                                if(Contador_TreeBloqueExpanded(doc, b->id))
                                 {
                                     String8 bckey = String8_Format(g_ui.frame_arena,
                                                                    "###tree_bloque_children_%llu",
@@ -348,7 +348,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                                           app->inline_rename.croquis_id == c->id);
                                             if(editing)
                                             {
-                                                UI_TreeRenameRow(&app->inline_rename.rename, App_InlineRenameKey(), 2.0f, 12.0f, 0.18f, 0.60f);
+                                                UI_TreeRenameRow(&app->inline_rename.rename, Contador_InlineRenameKey(), 2.0f, 12.0f, 0.18f, 0.60f);
                                             }
                                             else
                                             {
@@ -363,7 +363,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                                                                  12.0f, 0.18f, 0.60f);
                                                 if(UI_SigClicked(c_sig))
                                                 {
-                                                    action->kind = AppAction_SelectCroquis;
+                                                    action->kind = ContadorAction_SelectCroquis;
                                                     action->id3 = c->id;
                                                 }
                                                 if(UI_SigRightClicked(c_sig))
@@ -374,7 +374,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                                                     doc->ui.sel_croquis == c->id);
                                                     if(!c_already)
                                                     {
-                                                        action->kind = AppAction_SelectCroquis;
+                                                        action->kind = ContadorAction_SelectCroquis;
                                                         action->id3 = c->id;
                                                     }
                                                 }
@@ -387,7 +387,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                                                                (unsigned long long)b->id);
                                             if(UI_SigClicked(UI_TreeAddRow(add_label, 2.0f)))
                                             {
-                                                action->kind = AppAction_AddCroquis;
+                                                action->kind = ContadorAction_AddCroquis;
                                                 action->id = e->id;
                                                 action->id2 = b->id;
                                             }
@@ -402,7 +402,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                                                 (unsigned long long)e->id);
                             if(UI_SigClicked(UI_TreeAddRow(add_bloque, 2.0f)))
                             {
-                                action->kind = AppAction_AddBloque;
+                                action->kind = ContadorAction_AddBloque;
                                 action->id = e->id;
                             }
 
@@ -429,7 +429,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
                                 {
                                     doc->ui.sel_planta = p->id;
                                     doc->ui.tree_sel_kind = TreeNode_Planta;
-                                    action->kind = AppAction_OpenPlantaEditor;
+                                    action->kind = ContadorAction_OpenPlantaEditor;
                                     action->id = p->id;
                                 }
                                 if(UI_SigRightClicked(p_sig))
@@ -447,7 +447,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
 
                 if(UI_SigClicked(UI_TreeAddRow(S("+ Edificio###tree_add_edificio"), 10.0f)))
                 {
-                    action->kind = AppAction_AddEdificio;
+                    action->kind = ContadorAction_AddEdificio;
                 }
                 UI_Scrollbar(list, Axis2_Y);
             }
@@ -462,7 +462,7 @@ UiTree_Sidebar(App *app, AppUiAction *action)
         {
             if(UI_SigClicked(Theme_ButtonGhost(S("Guía rápida##side_guide"), false)))
             {
-                action->kind = AppAction_OpenGuide;
+                action->kind = ContadorAction_OpenGuide;
             }
         }
     }

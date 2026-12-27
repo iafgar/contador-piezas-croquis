@@ -49,6 +49,25 @@ Referencias cuando haya dudas:
 Criterio: si el problema se resuelve con `struct` + `qsort` + un `for`, esa es la
 respuesta.
 
+### 3.1 Zero-initialization
+
+El valor cero tiene semántica propia y sensible en todo el framework: un struct
+zero-inicializado (`Struct s = {};`) es el estado default válido.
+
+- `Arena_Alloc(0, 0)` crea una arena con capacidad y alineación por defecto
+  (`ARENA_DEFAULT_CAP` de 64 MiB y `ARENA_DEFAULT_ALIGNMENT` de 8 bytes).
+- En configuración, un campo en cero toma su default (`APP_CONF_*_DEFAULT`), las
+  capacidades en cero toman `APP_CONF_*_DEFAULT_CAP`, y los valores explícitos se
+  validan/clampean con `APP_CONF_*_MIN` y `APP_CONF_*_MAX`.
+- Los macros de configuración solo expresan defaults, mínimos, máximos y capacidades
+  por defecto; la configuración efectiva vive en structs runtime.
+- Regla de diseño: si un campo necesita distinguir "sin especificar" de un valor válido
+  distinto de cero, se codifica con un enum (por ejemplo `HostToggle_Default = 0`,
+  `HostToggle_On`, `HostToggle_Off`) o se invierte el nombre (opt-out) para que el cero
+  siga siendo el estado default.
+- Todo struct nuevo debe poder usarse con `= {}` sin inicialización adicional; no se
+  usa el cero como "inválido" salvo que ese sea explícitamente el contrato.
+
 ## 4. Build
 
 - `build.bat` compila el TU único con MSVC (`/std:c++17 /W4 /utf-8 /EHsc`).
@@ -62,11 +81,11 @@ respuesta.
 
 ```
 app / game
-    ui          -> apps/big-dog/docs/UI.md
-    render2d    -> apps/big-dog/docs/RENDERER.md
+    ui          -> apps/contador-desktop/code/big-dog-fw/docs/UI.md
+    render2d    -> apps/contador-desktop/code/big-dog-fw/docs/RENDERER.md
 gfx        (backend gráfico)
 platform   (os, ventana, input, tiempo, archivos, clipboard)
-base       (tipos, math, arena, strings, arrays) -> apps/big-dog/docs/BASE.md
+base       (tipos, math, arena, strings, arrays) -> apps/contador-desktop/code/big-dog-fw/docs/BASE.md
 ```
 
 Reglas:
@@ -110,15 +129,8 @@ El framework debe poder ejecutarse y verificarse sin un humano delante:
 - Immediate mode con cache de cajas por key.
 - La interacción usa la geometría del frame anterior; el dibujo usa la actual.
 - Layout propio (column/row/overlay, tamaños pixel/texto/porcentaje/fill).
-- Texto con atlas de fuente + fila blanca para geometría sólida.
-- **Animaciones**: todas las transiciones visuales usan acercamiento exponencial base 2
-  sin estado de inicio/fin (`UI_Approach`):
-  `value += (target - value) * (1 - 2^(-rate * dt))`.
-  El `target` se reescribe cada frame y el valor actual sigue desde donde esté; no hay
-  resets, easing lineal ni interpolación por tiempo transcurrido. `rate` se expresa en
-  "halvings por segundo" (la mitad del gap se cierra cada `1/rate` segundos).
-  Las tolerancias solo sirven para dejar de pedir frames, nunca para forzar el valor al
-  target. Referencia: Ryan Fleury, *"The Function Is a Lie"*.
+- Texto con caché dinámica de glifos FreeType sobre una página R8 (tamaños `F32`,
+  subpixel horizontal, fallback de caras y composición en lineal).
 
 ## 10. Errores y logging
 
@@ -232,13 +244,17 @@ El framework debe poder ejecutarse y verificarse sin un humano delante:
 
 ## 18. Documentación
 
-Documentación detallada de los módulos del framework (en `apps/big-dog/docs/`):
+Documentación detallada de los módulos del framework (en `apps/contador-desktop/code/big-dog-fw/docs/`):
 
-- [`apps/big-dog/docs/UI.md`](apps/big-dog/docs/UI.md) — sistema de UI immediate-mode:
+- [`apps/contador-desktop/code/big-dog-fw/docs/UI.md`](apps/contador-desktop/code/big-dog-fw/docs/UI.md) — sistema de UI immediate-mode:
   ciclo de frame, cache por key, layout, interacción, scroll, dibujo y widgets.
-- [`apps/big-dog/docs/BASE.md`](apps/big-dog/docs/BASE.md) — capa base: tipos,
+- [`apps/contador-desktop/code/big-dog-fw/docs/BASE.md`](apps/contador-desktop/code/big-dog-fw/docs/BASE.md) — capa base: tipos,
   matemáticas, hashing, memoria/arenas, strings, errores/logging, archivos y arrays.
-- [`apps/big-dog/docs/RENDERER.md`](apps/big-dog/docs/RENDERER.md) — renderer 2D batched
+- [`apps/contador-desktop/code/big-dog-fw/docs/RENDERER.md`](apps/contador-desktop/code/big-dog-fw/docs/RENDERER.md) — renderer 2D batched
   (`R_DrawList`), primitivas, fuentes/atlas y backend D3D11.
+- [`apps/contador-desktop/code/big-dog-fw/docs/HOST.md`](apps/contador-desktop/code/big-dog-fw/docs/HOST.md) — host del framework,
+  hooks `App_*`, ciclo de vida y configuración runtime.
+- [`apps/contador-desktop/code/big-dog-fw/docs/BUILD.md`](apps/contador-desktop/code/big-dog-fw/docs/BUILD.md) — build propio del framework,
+  dependencias vendorizadas y agregado de módulos.
 
 `telemetry.h` es temporal y se reemplazará en breve (ver §10).

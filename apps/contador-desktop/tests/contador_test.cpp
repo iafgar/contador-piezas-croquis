@@ -1,4 +1,3 @@
-#define APP_CONSOLE 1
 #include "../code/big-dog-fw/base.h"
 #include "../code/big-dog-fw/platform.h"
 #include "../code/app/cbor.h"

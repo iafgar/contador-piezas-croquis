@@ -15,16 +15,16 @@ UiCanvas_ClampLocal(Vec2F32 p, const Croquis *croquis)
 }
 
 function void
-UiCanvas_EnsureTexture(App *app, Doc *doc, U64 asset_id, U64 now_ms)
+UiCanvas_EnsureTexture(ContadorApp *app, Doc *doc, U64 asset_id, U64 now_ms)
 {
     if(!doc || asset_id == 0) return;
-    if(App_TextureLookup(doc, asset_id)) return;
+    if(Contador_TextureLookup(doc, asset_id)) return;
     ErrorStatus err = {};
-    if(App_TextureEnsure(doc, asset_id, &err)) return;
+    if(Contador_TextureEnsure(doc, asset_id, &err)) return;
     if(!doc->textures.warned_error)
     {
         doc->textures.warned_error = true;
-        App_ToastError(app, "No se pudo cargar una imagen", &err, now_ms);
+        Contador_ToastError(app, "No se pudo cargar una imagen", &err, now_ms);
     }
 }
 
@@ -114,13 +114,13 @@ UiCanvas_Draw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *use
     R_SetClip(dl, clip);
     R_PushRect(dl, rect, Theme_Bg);
 
-    App *app = &g_capp;
-    U32 doc_index = App_FindDocById(app, g_ui_canvas_doc_id);
-    if(doc_index == APP_NO_DOC) return;
+    ContadorApp *app = &g_capp;
+    U32 doc_index = Contador_FindDocById(app, g_ui_canvas_doc_id);
+    if(doc_index == CONTADOR_NO_DOC) return;
     Doc *doc = &app->docs[doc_index];
     Edificio *e = null;
     Bloque *b = null;
-    Croquis *croquis = App_SelectedCroquis(doc, &e, &b);
+    Croquis *croquis = Contador_SelectedCroquis(doc, &e, &b);
     if(!croquis) return;
     UI_View2D view = doc->ui.view;
     if(!view.ready || view.scale <= 0.0001f) return;
@@ -133,7 +133,7 @@ UiCanvas_Draw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *use
     R_PushRect(dl, page, Theme_Page);
 
     Asset *asset = Model_FindAsset(&doc->model, croquis->asset_id);
-    R_Texture *tex = App_TextureLookup(doc, croquis->asset_id);
+    R_Texture *tex = Contador_TextureLookup(doc, croquis->asset_id);
     if(asset && tex && asset->width && asset->height)
     {
         RectPx crop = RectPx_Clamp(croquis->crop, (S32)asset->width, (S32)asset->height);
@@ -210,16 +210,16 @@ function void
 UiCanvas_MinimapDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *user)
 {
     (void)user;
-    App *app = &g_capp;
+    ContadorApp *app = &g_capp;
     R_SetClip(dl, clip);
     R_PushRoundRect(dl, rect, box->corner_radius, Theme_Alpha(Theme_Bg, 0.55f));
 
-    U32 doc_index = App_FindDocById(app, g_ui_canvas_doc_id);
-    if(doc_index == APP_NO_DOC) return;
+    U32 doc_index = Contador_FindDocById(app, g_ui_canvas_doc_id);
+    if(doc_index == CONTADOR_NO_DOC) return;
     Doc *doc = &app->docs[doc_index];
     Edificio *e = null;
     Bloque *b = null;
-    Croquis *croquis = App_SelectedCroquis(doc, &e, &b);
+    Croquis *croquis = Contador_SelectedCroquis(doc, &e, &b);
     Font *font = UI_FontAtSize(g_ui.font_atlas, 11);
     if(!croquis || !e)
     {
@@ -235,7 +235,7 @@ UiCanvas_MinimapDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, vo
         return;
     }
     Asset *asset = Model_FindAsset(&doc->model, planta->asset_id);
-    R_Texture *tex = App_TextureLookup(doc, planta->asset_id);
+    R_Texture *tex = Contador_TextureLookup(doc, planta->asset_id);
     if(!asset || !tex || asset->width == 0 || asset->height == 0)
     {
         if(font) R_PushText(dl, font, rect.p0.x + 10.0f, rect.p0.y + 24.0f,
@@ -295,7 +295,7 @@ UiCanvas_MinimapDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, vo
 }
 
 function void
-UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Signal sig, AppUiAction *action)
+UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Signal sig, ContadorUiAction *action)
 {
     if(!doc || !croquis) return;
     F32 rw = Rng2F32_Width(rect);
@@ -400,11 +400,11 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
         {
             // The first click already added the final vertex; the second click
             // only closes the polygon (same as the web demo's dblclick path).
-            action->kind = AppAction_FinishPolygon;
+            action->kind = ContadorAction_FinishPolygon;
             return;
         }
 
-        App_DraftPush(doc, local);
+        Contador_DraftPush(doc, local);
         ui->drawing_pointer = local;
         ui->drawing_has_pointer = true;
         if(ui->drawing.count >= 3)
@@ -415,7 +415,7 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
             if(dx * dx + dy * dy <= 100.0f)
             {
                 ui->drawing.count -= 1;
-                action->kind = AppAction_FinishPolygon;
+                action->kind = ContadorAction_FinishPolygon;
                 return;
             }
         }
@@ -464,7 +464,7 @@ UiCanvas_HandleInput(App *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Sign
 }
 
 function void
-UiCanvas_BuildToolbar(App *app, Doc *doc, Croquis *croquis, AppUiAction *action)
+UiCanvas_BuildToolbar(ContadorApp *app, Doc *doc, Croquis *croquis, ContadorUiAction *action)
 {
     (void)app;
     (void)croquis;
@@ -498,7 +498,7 @@ UiCanvas_BuildToolbar(App *app, Doc *doc, Croquis *croquis, AppUiAction *action)
                                               compact ? "V" : "Seleccionar (V)");
         if(UI_SigClicked(Ui_SmallButtonToggle(select_label, doc->ui.tool == Tool_Select, false)))
         {
-            action->kind = AppAction_SetTool;
+            action->kind = ContadorAction_SetTool;
             action->id = (U64)Tool_Select;
         }
 
@@ -507,7 +507,7 @@ UiCanvas_BuildToolbar(App *app, Doc *doc, Croquis *croquis, AppUiAction *action)
                                                compact ? "P" : "Pieza (P)");
         if(UI_SigClicked(Ui_SmallButtonToggle(polygon_label, doc->ui.tool == Tool_Polygon, false)))
         {
-            action->kind = AppAction_SetTool;
+            action->kind = ContadorAction_SetTool;
             action->id = (U64)Tool_Polygon;
         }
 
@@ -521,17 +521,17 @@ UiCanvas_BuildToolbar(App *app, Doc *doc, Croquis *croquis, AppUiAction *action)
         if(UI_SigClicked(Ui_SmallButtonGhost(String8_Format(g_ui.frame_arena, "%s##tool_fit",
                                                             compact ? "Ajustar" : "Ajustar (F)"), false)))
         {
-            action->kind = AppAction_FitView;
+            action->kind = ContadorAction_FitView;
         }
         UI_SetNextHoverText(S("Acercar (+)"));
         if(UI_SigClicked(Ui_SmallButtonGhost(S("+##tool_zoom_in"), false)))
         {
-            action->kind = AppAction_ZoomIn;
+            action->kind = ContadorAction_ZoomIn;
         }
         UI_SetNextHoverText(S("Alejar (-)"));
         if(UI_SigClicked(Ui_SmallButtonGhost(S("-##tool_zoom_out"), false)))
         {
-            action->kind = AppAction_ZoomOut;
+            action->kind = ContadorAction_ZoomOut;
         }
     }
 }
@@ -581,8 +581,8 @@ UiCanvas_BuildBadge(Doc *doc, Croquis *croquis)
 }
 
 function void
-UiCanvas_BuildMinimap(App *app, Doc *doc, Edificio *e, Croquis *croquis, U64 now_ms,
-                      AppUiAction *action)
+UiCanvas_BuildMinimap(ContadorApp *app, Doc *doc, Edificio *e, Croquis *croquis, U64 now_ms,
+                      ContadorUiAction *action)
 {
     Planta *planta = e ? Edificio_FindPlanta(e, croquis->planta_id) : null;
     if(planta)
@@ -656,27 +656,27 @@ UiCanvas_BuildMinimap(App *app, Doc *doc, Edificio *e, Croquis *croquis, U64 now
             UI_Signal body_sig = UI_SignalFromBox(body);
             if(UI_SigClicked(body_sig))
             {
-                action->kind = AppAction_OpenCueEditor;
+                action->kind = ContadorAction_OpenCueEditor;
             }
 
             UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
             UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
             if(UI_SigClicked(Theme_ButtonNeutral(S("Ubicar en planta##minimap_ubicar"), false)))
             {
-                action->kind = AppAction_OpenCueEditor;
+                action->kind = ContadorAction_OpenCueEditor;
             }
         }
     }
 }
 
 function void
-UiCanvas_Build(App *app, AppUiAction *action)
+UiCanvas_Build(ContadorApp *app, ContadorUiAction *action)
 {
-    Doc *doc = App_ActiveDoc(app);
+    Doc *doc = Contador_ActiveDoc(app);
     if(!doc) return;
     Edificio *e = null;
     Bloque *b = null;
-    Croquis *croquis = App_SelectedCroquis(doc, &e, &b);
+    Croquis *croquis = Contador_SelectedCroquis(doc, &e, &b);
 
     g_ui_canvas_doc_id = doc->id;
     if(croquis) UiCanvas_EnsureTexture(app, doc, croquis->asset_id, app->now_ms);

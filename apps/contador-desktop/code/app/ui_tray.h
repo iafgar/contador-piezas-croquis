@@ -13,12 +13,12 @@ UiTray_OrDash(String8 text)
 }
 
 function void
-UiTray_Build(App *app, AppUiAction *action)
+UiTray_Build(ContadorApp *app, ContadorUiAction *action)
 {
-    Doc *doc = App_ActiveDoc(app);
+    Doc *doc = Contador_ActiveDoc(app);
     Edificio *e = null;
     Bloque *b = null;
-    Croquis *croquis = App_SelectedCroquis(doc, &e, &b);
+    Croquis *croquis = Contador_SelectedCroquis(doc, &e, &b);
 
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Px(170.0f, 1.0f));
@@ -95,7 +95,7 @@ UiTray_Build(App *app, AppUiAction *action)
             }
 
             Asset *asset = Model_FindAsset(&doc->model, croquis->asset_id);
-            R_Texture *tex = App_TextureLookup(doc, croquis->asset_id);
+            R_Texture *tex = Contador_TextureLookup(doc, croquis->asset_id);
 
             for(U32 i = 0; i < croquis->pieza_count; i += 1)
             {
@@ -191,7 +191,7 @@ UiTray_Build(App *app, AppUiAction *action)
                                     String8_Format(g_ui.frame_arena, "x##piece_del_%llu",
                                                    (unsigned long long)pieza->id), false)))
                             {
-                                action->kind = AppAction_RequestDeletePieza;
+                                action->kind = ContadorAction_RequestDeletePieza;
                                 action->id = croquis->id;
                                 action->id2 = pieza->id;
                             }

@@ -3,4 +3,7 @@
   "worktree": {
     "directory": "../contador-piezas-croquis-worktrees",
   },
+  "permissions": [
+    { "action": "shell", "resource": "git reset *", "effect": "ask" }
+  ]
 }

@@ -14,6 +14,7 @@
 #include <string.h>
 #include <errno.h>
 #include "base.h"
+#include "ui_palette.h"
 #include "font.h"
 #include "render2d.h"
 #include "icons.h"
@@ -24,30 +25,20 @@
 #pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "dxguid.lib")
 
-#ifndef APP_IS_APP
-#error "render_d3d11.h requires APP_MODE/APP_IS_APP defined before including it"
-#endif
-
-static const F32 R_DEFAULT_ASPECT_RATIO = 16.0f / 9.0f;
-static const U32 R_DEFAULT_REFERENCE_HEIGHT = 720;
-static const bool R_USE_VSYNC = true;
-
-#if APP_MSAA_4
-#define R_MSAA_SAMPLE_COUNT 4
-#endif
-
 typedef struct RenderD3D11State
 {
+    HostMode mode;         // HostMode_App (or zero) / HostMode_Game
+    B8 vsync;              // vsync pacing on continuous frames
     ID3D11Device *device;
     ID3D11DeviceContext *context;
     IDXGISwapChain *swap_chain;
     ID3D11RenderTargetView *display_rtv;
     HANDLE frame_latency_waitable; // owned by the swap chain; do not close it
-    ID3D11Texture2D *msaa_texture; // multisampled target (only when APP_MSAA_4)
+    ID3D11Texture2D *msaa_texture; // multisampled target when msaa_samples > 1
     ID3D11Texture2D *internal_texture; // resolved non-MSAA target (blit/screenshot)
     ID3D11RenderTargetView *internal_rtv; // msaa_texture RTV when MSAA is active
     ID3D11ShaderResourceView *internal_srv;
-    ID3D11Texture2D *depth_texture;
+    ID3D11Texture2D *depth_texture; // optional depth/stencil target
     ID3D11DepthStencilView *depth_dsv;
     ID3D11VertexShader *blit_vs;
     ID3D11PixelShader *blit_ps;
@@ -65,11 +56,14 @@ typedef struct RenderD3D11State
     UINT display_height;
     U32 render_width;
     U32 render_height;
+    F32 ui_scale; // device px per logical UI px (APP mode); GAME mode uses 1
     F32 aspect_ratio;
     U32 reference_height;
     UINT pending_width;
     UINT pending_height;
-    U32 msaa_samples;
+    U32 requested_msaa_samples;
+    B8 requested_depth_stencil;
+    U32 msaa_samples; // active sample count on the current internal target
     B8 has_pending_resize;
     B8 device_lost;
 
@@ -82,37 +76,81 @@ global_var RenderD3D11State g_render;
 // DISPLAY MODE
 //
 
+function void Render_UpdateSize(void);
+
+// Runtime display/render configuration. Called by the host before D3D init.
+// Zero-initialized RenderD3D11State behaves as APP mode without vsync and
+// without MSAA until configured.
+function void
+Render_Configure(HostMode mode, B8 vsync, U32 msaa_samples, B8 depth_stencil,
+                 F32 aspect_ratio, U32 reference_height)
+{
+    g_render.mode = (mode == HostMode_Game) ? HostMode_Game : HostMode_App;
+    g_render.vsync = vsync;
+    g_render.requested_msaa_samples = msaa_samples;
+    g_render.requested_depth_stencil = depth_stencil;
+    g_render.aspect_ratio = aspect_ratio > 0.0f ? aspect_ratio : APP_CONF_VIRTUAL_ASPECT_DEFAULT;
+    g_render.reference_height = reference_height ? reference_height : APP_CONF_VIRTUAL_HEIGHT_DEFAULT;
+    Render_UpdateSize();
+}
+
+function B8
+Render_IsApp(void)
+{
+    return g_render.mode != HostMode_Game;
+}
+
 // Recomputes the internal target size: the window size in APP mode, the
 // configured virtual resolution in GAME mode.
 function void
 Render_UpdateSize(void)
 {
-#if APP_IS_APP
-    g_render.render_width = (U32)g_render.display_width;
-    g_render.render_height = (U32)g_render.display_height;
-#else
-    F32 ar = (g_render.aspect_ratio > 0.0f) ? g_render.aspect_ratio : R_DEFAULT_ASPECT_RATIO;
-    U32 height = g_render.reference_height ? g_render.reference_height : R_DEFAULT_REFERENCE_HEIGHT;
+    B8 app_mode = Render_IsApp();
+    if(app_mode)
+    {
+        g_render.render_width = (U32)g_render.display_width;
+        g_render.render_height = (U32)g_render.display_height;
+    }
+    else
+    {
+        F32 ar = (g_render.aspect_ratio > 0.0f) ? g_render.aspect_ratio : APP_CONF_VIRTUAL_ASPECT_DEFAULT;
+        U32 height = g_render.reference_height ? g_render.reference_height : APP_CONF_VIRTUAL_HEIGHT_DEFAULT;
 
-    g_render.render_height = height;
-    g_render.render_width = (U32)((F32)height * ar + 0.5f);
-#endif
+        g_render.render_height = height;
+        g_render.render_width = (U32)((F32)height * ar + 0.5f);
+    }
 
     if(g_render.render_width == 0) g_render.render_width = 1;
     if(g_render.render_height == 0) g_render.render_height = 1;
 }
 
-// Mouse position from window pixels to internal render space.
+// Device pixels per logical UI pixel. APP mode renders at physical client
+// resolution and keeps layout in logical units; GAME mode uses the configured
+// virtual resolution 1:1 as before.
+function F32
+Render_UiScale(void)
+{
+    B8 app_mode = Render_IsApp();
+    if(app_mode)
+    {
+        return g_render.ui_scale > 0.0f ? g_render.ui_scale : 1.0f;
+    }
+    return 1.0f;
+}
+
+// Mouse position from window pixels to UI logical space.
 function Vec2F32
 Render_DisplayToRender(Vec2F32 p)
 {
-#if APP_IS_APP
-    return p;
-#else
+    B8 app_mode = Render_IsApp();
+    if(app_mode)
+    {
+        F32 s = Render_UiScale();
+        return V2(p.x / s, p.y / s);
+    }
     F32 sx = (F32)g_render.render_width / Max(1.0f, (F32)g_render.display_width);
     F32 sy = (F32)g_render.render_height / Max(1.0f, (F32)g_render.display_height);
     return V2(p.x * sx, p.y * sy);
-#endif
 }
 
 
@@ -124,6 +162,7 @@ Render_DisplayToRender(Vec2F32 p)
 struct D3D11_Font
 {
     Font_Atlas data;
+    ID3D11Texture2D *texture;
     ID3D11ShaderResourceView *srv;
 };
 
@@ -133,6 +172,11 @@ global_var R_Texture g_font_texture;
 global_var const char *TEXTURE_SHADER = R"HLSL(
 Texture2D image_texture : register(t0);
 SamplerState image_sampler : register(s0);
+float3 SrgbToLinear(float3 c) {
+    float3 lo = c / 12.92;
+    float3 hi = pow(saturate((c + 0.055) / 1.055), 2.4);
+    return lerp(hi, lo, step(c, 0.04045));
+}
 struct VSIn {
     float3 position : POSITION;
     float2 uv : TEXCOORD0;
@@ -155,7 +199,9 @@ VSOut VSMain(VSIn input) {
     VSOut output;
     output.position = float4(input.position, 1.0f);
     output.uv = input.uv;
-    output.color = input.color;
+    // UI colors arrive sRGB-encoded; the internal target is sRGB, so blending
+    // happens in linear space.
+    output.color = float4(SrgbToLinear(input.color.rgb), input.color.a);
     output.texWeight = input.texWeight;
     output.localPos = input.localPos;
     output.shape = input.shape;
@@ -163,8 +209,16 @@ VSOut VSMain(VSIn input) {
     return output;
 }
 float4 PSMain(VSOut input) : SV_TARGET {
-    float4 sampled = image_texture.Sample(image_sampler, input.uv);
-    float4 color = lerp(input.color, sampled * input.color, input.texWeight);
+    float4 color;
+    if(input.texWeight > 1.5f) {
+        // Single-channel font coverage (R8 atlas).
+        float coverage = image_texture.Sample(image_sampler, input.uv).r;
+        color = float4(input.color.rgb, input.color.a * coverage);
+    } else {
+        float4 sampled = image_texture.Sample(image_sampler, input.uv);
+        sampled.rgb = SrgbToLinear(sampled.rgb);
+        color = lerp(input.color, sampled * input.color, input.texWeight);
+    }
     if(input.shapeKind > 0.5f) {
         float2 halfSize = input.shape.xy;
         float radius = min(input.shape.z, min(halfSize.x, halfSize.y));
@@ -192,6 +246,11 @@ float4 PSMain(VSOut input) : SV_TARGET {
 global_var const char *BLIT_SHADER = R"HLSL(
 Texture2D image_texture : register(t0);
 SamplerState image_sampler : register(s0);
+float3 LinearToSrgb(float3 c) {
+    float3 hi = 1.055 * pow(saturate(c), 1.0 / 2.4) - 0.055;
+    float3 lo = c * 12.92;
+    return lerp(hi, lo, step(c, 0.0031308));
+}
 struct VSOut { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
 VSOut VSMain(uint vertex_id : SV_VertexID) {
     VSOut output;
@@ -202,7 +261,9 @@ VSOut VSMain(uint vertex_id : SV_VertexID) {
     return output;
 }
 float4 PSMain(VSOut input) : SV_TARGET {
-    return image_texture.Sample(image_sampler, input.uv);
+    // The sRGB SRV decodes to linear; the back buffer is UNORM.
+    float3 c = image_texture.Sample(image_sampler, input.uv).rgb;
+    return float4(LinearToSrgb(c), 1.0f);
 }
 )HLSL";
 
@@ -368,16 +429,18 @@ D3D11_ApplyPendingResize(void)
             ErrorStatus_Report(&display_err);
         }
 
-#if APP_IS_APP
-        // APP mode: the internal target follows the window.
-        Render_UpdateSize();
-        ErrorStatus internal_err = {};
-        if(!D3D11_CreateInternalTarget(&internal_err))
+        B8 app_mode = Render_IsApp();
+        if(app_mode)
         {
-            ErrorStatus_AddContext(&internal_err, "D3D11_ApplyPendingResize");
-            ErrorStatus_Report(&internal_err);
+            // APP mode: the internal target follows the window.
+            Render_UpdateSize();
+            ErrorStatus internal_err = {};
+            if(!D3D11_CreateInternalTarget(&internal_err))
+            {
+                ErrorStatus_AddContext(&internal_err, "D3D11_ApplyPendingResize");
+                ErrorStatus_Report(&internal_err);
+            }
         }
-#endif
     }
     else
     {
@@ -441,8 +504,6 @@ D3D11_ReleaseInternalTarget(void)
         g_render.internal_texture = NULL;
     }
 
-    g_render.msaa_samples = 0;
-
     if(g_render.depth_dsv)
     {
         ID3D11DepthStencilView_Release(g_render.depth_dsv);
@@ -454,6 +515,8 @@ D3D11_ReleaseInternalTarget(void)
         ID3D11Texture2D_Release(g_render.depth_texture);
         g_render.depth_texture = NULL;
     }
+
+    g_render.msaa_samples = 0;
 }
 
 function B8
@@ -467,32 +530,46 @@ D3D11_CreateInternalTarget(ErrorStatus *err)
     D3D11_ReleaseInternalTarget();
 
     U32 sample_count = 1;
-#if APP_MSAA_4
-    UINT color_quality_levels = 0;
-    UINT depth_quality_levels = 0;
-    if(SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(g_render.device,
-                                                           DXGI_FORMAT_R8G8B8A8_UNORM,
-                                                           R_MSAA_SAMPLE_COUNT,
-                                                           &color_quality_levels)) &&
-       color_quality_levels > 0 &&
-       SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(g_render.device,
-                                                           DXGI_FORMAT_D24_UNORM_S8_UINT,
-                                                           R_MSAA_SAMPLE_COUNT,
-                                                           &depth_quality_levels)) &&
-       depth_quality_levels > 0)
+    U32 requested_samples = g_render.requested_msaa_samples;
+    if(requested_samples > APP_CONF_MSAA_MAX) requested_samples = APP_CONF_MSAA_MAX;
+    if(requested_samples < APP_CONF_MSAA_MIN) requested_samples = APP_CONF_MSAA_MIN;
+    if(requested_samples > 1)
     {
-        sample_count = R_MSAA_SAMPLE_COUNT;
+        // Walk the requested count down through power-of-two candidates until
+        // the device accepts the color format (and depth when enabled). Falls
+        // back to 1.
+        for(U32 candidate = requested_samples; candidate > 1; candidate /= 2)
+        {
+            UINT color_quality_levels = 0;
+            HRESULT color_hr = ID3D11Device_CheckMultisampleQualityLevels(
+                g_render.device, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+                candidate, &color_quality_levels);
+            B8 supported = SUCCEEDED(color_hr) && color_quality_levels > 0;
+            if(supported && g_render.requested_depth_stencil)
+            {
+                UINT depth_quality_levels = 0;
+                HRESULT depth_hr = ID3D11Device_CheckMultisampleQualityLevels(
+                    g_render.device, DXGI_FORMAT_D24_UNORM_S8_UINT,
+                    candidate, &depth_quality_levels);
+                supported = SUCCEEDED(depth_hr) && depth_quality_levels > 0;
+            }
+            if(supported)
+            {
+                sample_count = candidate;
+                break;
+            }
+        }
     }
-#endif
 
     // Resolved target: always non-MSAA, used as blit/screenshot SRV and as the
-    // render target directly when MSAA is disabled or unavailable.
+    // render target directly when MSAA is disabled or unavailable. sRGB so UI
+    // colors are written in linear light and alpha blending is done linearly.
     D3D11_TEXTURE2D_DESC desc = {};
     desc.Width = g_render.render_width;
     desc.Height = g_render.render_height;
     desc.MipLevels = 1;
     desc.ArraySize = 1;
-    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
@@ -521,7 +598,7 @@ D3D11_CreateInternalTarget(ErrorStatus *err)
         msaa_desc.Height = g_render.render_height;
         msaa_desc.MipLevels = 1;
         msaa_desc.ArraySize = 1;
-        msaa_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        msaa_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         msaa_desc.SampleDesc.Count = sample_count;
         msaa_desc.SampleDesc.Quality = 0;
         msaa_desc.Usage = D3D11_USAGE_DEFAULT;
@@ -549,6 +626,10 @@ D3D11_CreateInternalTarget(ErrorStatus *err)
         goto fail;
     }
 
+    // Optional depth/stencil target. Off by default: the UI is flat 2D
+    // geometry with depth test/writes disabled, so the pass never needs it;
+    // enabling it allocates a full-size (and full-MSAA) D24S8 texture.
+    if(g_render.requested_depth_stencil)
     {
         D3D11_TEXTURE2D_DESC depth_desc = {};
         depth_desc.Width = g_render.render_width;
@@ -569,16 +650,17 @@ D3D11_CreateInternalTarget(ErrorStatus *err)
                                    (unsigned)sample_count);
             goto fail;
         }
-    }
 
-    hr = ID3D11Device_CreateDepthStencilView(g_render.device, (ID3D11Resource *)g_render.depth_texture, NULL, &g_render.depth_dsv);
-    if(FAILED(hr))
-    {
-        ErrorStatus_SetHRESULT(err, ErrorCode_D3D11_CreateInternalTarget, hr,
-                               "CreateDepthStencilView(depth target) failed");
-        goto fail;
+        hr = ID3D11Device_CreateDepthStencilView(g_render.device,
+                                                 (ID3D11Resource *)g_render.depth_texture,
+                                                 NULL, &g_render.depth_dsv);
+        if(FAILED(hr))
+        {
+            ErrorStatus_SetHRESULT(err, ErrorCode_D3D11_CreateInternalTarget, hr,
+                                   "CreateDepthStencilView(depth target) failed");
+            goto fail;
+        }
     }
-
     g_render.msaa_samples = sample_count;
 
     Tele_PopFunc();
@@ -598,19 +680,21 @@ Render_SetVirtualResolution(F32 aspect_ratio, U32 reference_height)
     if(aspect_ratio > 0.0f) g_render.aspect_ratio = aspect_ratio;
     if(reference_height > 0) g_render.reference_height = reference_height;
 
-#if APP_IS_GAME
-    Render_UpdateSize();
-
-    if(g_render.internal_texture)
+    B8 game_mode = (g_render.mode == HostMode_Game);
+    if(game_mode)
     {
-        ErrorStatus err = {};
-        if(!D3D11_CreateInternalTarget(&err))
+        Render_UpdateSize();
+
+        if(g_render.internal_texture)
         {
-            ErrorStatus_AddContext(&err, "Render_SetVirtualResolution");
-            ErrorStatus_Report(&err);
+            ErrorStatus err = {};
+            if(!D3D11_CreateInternalTarget(&err))
+            {
+                ErrorStatus_AddContext(&err, "Render_SetVirtualResolution");
+                ErrorStatus_Report(&err);
+            }
         }
     }
-#endif
 }
 
 function void
@@ -1240,38 +1324,25 @@ D3D11_TextureVBEnsureCap(USize required_vertices, ErrorStatus *err)
 }
 
 function B8
-D3D11_FontUpload(Arena *arena, D3D11_Font *font, ErrorStatus *err)
+D3D11_FontUpload(D3D11_Font *font, ErrorStatus *err)
 {
-    Assertion(arena && font && font->data.bitmap);
+    Assertion(font && font->data.bitmap);
 
     Tele_PushFunc();
-
-    ArenaTemp temp = ArenaTemp_Begin(arena);
-
-    USize pixel_count = font->data.width * font->data.height;
-    U8 *rgba = PushArrayZero(arena, U8, pixel_count * 4);
-
-    for (USize i = 0; i < pixel_count; ++i)
-    {
-        rgba[i * 4 + 0] = 255;
-        rgba[i * 4 + 1] = 255;
-        rgba[i * 4 + 2] = 255;
-        rgba[i * 4 + 3] = font->data.bitmap[i];
-    }
 
     D3D11_TEXTURE2D_DESC desc = {};
     desc.Width = (UINT)font->data.width;
     desc.Height = (UINT)font->data.height;
     desc.MipLevels = 1;
     desc.ArraySize = 1;
-    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.Format = DXGI_FORMAT_R8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 
     D3D11_SUBRESOURCE_DATA data = {};
-    data.pSysMem = rgba;
-    data.SysMemPitch = (UINT)(font->data.width * 4);
+    data.pSysMem = font->data.bitmap;
+    data.SysMemPitch = (UINT)font->data.width;
 
     ID3D11Texture2D *texture = NULL;
     B8 ok = false;
@@ -1293,6 +1364,8 @@ D3D11_FontUpload(Arena *arena, D3D11_Font *font, ErrorStatus *err)
         goto cleanup;
     }
 
+    font->texture = texture;
+    texture = NULL;
     ok = true;
 
 cleanup:
@@ -1302,9 +1375,39 @@ cleanup:
         ID3D11ShaderResourceView_Release(font->srv);
         font->srv = NULL;
     }
-    ArenaTemp_End(&temp);
     Tele_PopFunc();
     return ok;
+}
+
+// Uploads the dirty atlas region collected since the last call. Called once
+// per frame after layout/draw geometry is emitted and before drawing.
+function void
+D3D11_FontSync(D3D11_Font *font)
+{
+    if(!font || !font->texture)
+    {
+        return;
+    }
+
+    U32 x0, y0, x1, y1;
+    if(!TT_FontAtlasTakeDirty(&font->data, &x0, &y0, &x1, &y1))
+    {
+        return;
+    }
+
+    D3D11_BOX box = {};
+    box.left = x0;
+    box.top = y0;
+    box.right = x1;
+    box.bottom = y1;
+    box.front = 0;
+    box.back = 1;
+
+    ID3D11DeviceContext_UpdateSubresource(g_render.context,
+                                          (ID3D11Resource *)font->texture,
+                                          0, &box,
+                                          font->data.bitmap + (USize)y0 * font->data.width + x0,
+                                          font->data.width, 0);
 }
 
 function void
@@ -1314,6 +1417,11 @@ D3D11_FontRelease(D3D11_Font *font)
     {
         ID3D11ShaderResourceView_Release(font->srv);
         font->srv = null;
+    }
+    if (font->texture)
+    {
+        ID3D11Texture2D_Release(font->texture);
+        font->texture = null;
     }
 }
 
@@ -1661,20 +1769,36 @@ D3D11_DrawDrawList(R_DrawList *dl)
             }
 
             D3D11_RECT scissor;
-            scissor.left = cmd->x0;
-            scissor.top = cmd->y0;
-            scissor.right = cmd->x1;
-            scissor.bottom = cmd->y1;
+            F32 pixel_scale = dl->pixel_scale > 0.0f ? dl->pixel_scale : 1.0f;
+            S32 target_w = (S32)g_render.render_width;
+            S32 target_h = (S32)g_render.render_height;
+            LONG sl = (LONG)Floor((F32)cmd->x0 * pixel_scale);
+            LONG st = (LONG)Floor((F32)cmd->y0 * pixel_scale);
+            LONG sr = (LONG)(-Floor(-((F32)cmd->x1 * pixel_scale)));
+            LONG sb = (LONG)(-Floor(-((F32)cmd->y1 * pixel_scale)));
+            if(sl < 0) sl = 0;
+            if(st < 0) st = 0;
+            if(sr > target_w) sr = target_w;
+            if(sb > target_h) sb = target_h;
+            if(sr < sl) sr = sl;
+            if(sb < st) sb = st;
+            scissor.left = sl;
+            scissor.top = st;
+            scissor.right = sr;
+            scissor.bottom = sb;
 
             ID3D11DeviceContext_RSSetScissorRects(g_render.context, 1, &scissor);
             ID3D11DeviceContext_Draw(g_render.context, (UINT)cmd->vertex_count, (UINT)cmd->first_vertex);
         }
 
         D3D11_RECT full;
+        F32 pixel_scale = dl->pixel_scale > 0.0f ? dl->pixel_scale : 1.0f;
         full.left = 0;
         full.top = 0;
-        full.right = (LONG)dl->width;
-        full.bottom = (LONG)dl->height;
+        full.right = (LONG)(-Floor(-((F32)dl->width * pixel_scale)));
+        full.bottom = (LONG)(-Floor(-((F32)dl->height * pixel_scale)));
+        if(full.right > (LONG)g_render.render_width) full.right = (LONG)g_render.render_width;
+        if(full.bottom > (LONG)g_render.render_height) full.bottom = (LONG)g_render.render_height;
         ID3D11DeviceContext_RSSetScissorRects(g_render.context, 1, &full);
         ID3D11DeviceContext_RSSetState(g_render.context, NULL);
         ID3D11DeviceContext_OMSetDepthStencilState(g_render.context, NULL, 0);
@@ -1782,8 +1906,10 @@ D3D11_Shutdown()
 function void
 D3D11_DrawAndPresent(R_DrawList *dl, B8 sync_present)
 {
-    // #070c16: dark app background.
-    const float clear_color[4] = {7.0f / 255.0f, 12.0f / 255.0f, 22.0f / 255.0f, 1.0f};
+    // Background comes from the live UI palette: linear for the sRGB internal
+    // target, sRGB-encoded for the UNORM display back buffer.
+    const float clear_color[4] = {Theme_BgLinear.r, Theme_BgLinear.g, Theme_BgLinear.b, 1.0f};
+    const float display_clear_color[4] = {Theme_Bg.r, Theme_Bg.g, Theme_Bg.b, 1.0f};
     D3D11_VIEWPORT internal_viewport = {};
     internal_viewport.Width = (float)g_render.render_width;
     internal_viewport.Height = (float)g_render.render_height;
@@ -1793,9 +1919,15 @@ D3D11_DrawAndPresent(R_DrawList *dl, B8 sync_present)
     ID3D11DeviceContext_OMSetRenderTargets(g_render.context, 1, &g_render.internal_rtv, g_render.depth_dsv);
     ID3D11DeviceContext_RSSetViewports(g_render.context, 1, &internal_viewport);
     ID3D11DeviceContext_ClearRenderTargetView(g_render.context, g_render.internal_rtv, clear_color);
-    ID3D11DeviceContext_ClearDepthStencilView(g_render.context, g_render.depth_dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+    if(g_render.depth_dsv)
+    {
+        ID3D11DeviceContext_ClearDepthStencilView(g_render.context, g_render.depth_dsv,
+                                                   D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL,
+                                                   1.0f, 0);
+    }
     ID3D11DeviceContext_IASetPrimitiveTopology(g_render.context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
+    D3D11_FontSync(&g_font);
     D3D11_DrawDrawList(dl);
 
     // Unbind the render target before resolving and before using the resolved
@@ -1806,7 +1938,7 @@ D3D11_DrawAndPresent(R_DrawList *dl, B8 sync_present)
         ID3D11DeviceContext_ResolveSubresource(g_render.context,
                                                (ID3D11Resource *)g_render.internal_texture, 0,
                                                (ID3D11Resource *)g_render.msaa_texture, 0,
-                                               DXGI_FORMAT_R8G8B8A8_UNORM);
+                                               DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
     }
 
     // A failed resize leaves no display target; skip the display pass instead
@@ -1826,7 +1958,7 @@ D3D11_DrawAndPresent(R_DrawList *dl, B8 sync_present)
     display_viewport.MaxDepth = 1.0f;
 
     ID3D11DeviceContext_RSSetViewports(g_render.context, 1, &display_viewport);
-    ID3D11DeviceContext_ClearRenderTargetView(g_render.context, g_render.display_rtv, clear_color);
+    ID3D11DeviceContext_ClearRenderTargetView(g_render.context, g_render.display_rtv, display_clear_color);
     ID3D11DeviceContext_IASetInputLayout(g_render.context, NULL);
     ID3D11DeviceContext_IASetVertexBuffers(g_render.context, 0, 0, NULL, NULL, NULL);
     ID3D11DeviceContext_IASetIndexBuffer(g_render.context, NULL, DXGI_FORMAT_UNKNOWN, 0);
@@ -1841,7 +1973,7 @@ D3D11_DrawAndPresent(R_DrawList *dl, B8 sync_present)
     Tele_PushScope("D3D.Present");
     // Event-triggered and live-resize frames present immediately (no vblank
     // wait); only continuous animations/telemetry capture keep vsync pacing.
-    UINT sync_interval = (R_USE_VSYNC && sync_present) ? 1 : 0;
+    UINT sync_interval = (g_render.vsync && sync_present) ? 1 : 0;
     HRESULT present_hr = IDXGISwapChain_Present(g_render.swap_chain, sync_interval, 0);
     Tele_PopScope();
 

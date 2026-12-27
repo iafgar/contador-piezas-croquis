@@ -1,7 +1,7 @@
 #pragma once
 
 // Modal dialogs for crop, cue editor, plant editor, text prompts and help
-// (PLAN.md §7.2, §8.1, §10, hito 5-7). All modal state lives in App::modal.
+// (PLAN.md §7.2, §8.1, §10, hito 5-7). All modal state lives in ContadorApp::modal.
 
 #include "app.h"
 
@@ -10,11 +10,11 @@ UiModal_CueDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *u
 {
     (void)box;
     (void)user;
-    App *app = &g_capp;
+    ContadorApp *app = &g_capp;
     ModalState *modal = &app->modal;
     if(modal->kind != Modal_CueEditor) return;
-    U32 doc_index = App_FindDocById(app, modal->cue.doc_id);
-    if(doc_index == APP_NO_DOC) return;
+    U32 doc_index = Contador_FindDocById(app, modal->cue.doc_id);
+    if(doc_index == CONTADOR_NO_DOC) return;
     Doc *doc = &app->docs[doc_index];
     Asset *asset = Model_FindAsset(&doc->model, modal->cue.planta_asset_id);
 
@@ -30,7 +30,7 @@ UiModal_CueDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *u
     F32 scale = 1.0f;
     Rng2F32 page = UI_RectContain(rect, (F32)asset->width, (F32)asset->height, &scale);
     R_PushRect(dl, page, Theme_Page);
-    R_Texture *tex = App_TextureLookup(doc, asset->id);
+    R_Texture *tex = Contador_TextureLookup(doc, asset->id);
     if(tex)
     {
         Rng2F32 uv = Rng2F32_FromXYWH(0.0f, 0.0f, 1.0f, 1.0f);
@@ -84,16 +84,16 @@ UiModal_CueDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *u
 }
 
 function B8
-UiModal_EnsureDocTexture(App *app, Doc *doc, U64 asset_id, U64 now_ms)
+UiModal_EnsureDocTexture(ContadorApp *app, Doc *doc, U64 asset_id, U64 now_ms)
 {
     if(!doc || asset_id == 0) return false;
-    if(App_TextureLookup(doc, asset_id)) return true;
+    if(Contador_TextureLookup(doc, asset_id)) return true;
     ErrorStatus err = {};
-    if(App_TextureEnsure(doc, asset_id, &err)) return true;
+    if(Contador_TextureEnsure(doc, asset_id, &err)) return true;
     if(!doc->textures.warned_error)
     {
         doc->textures.warned_error = true;
-        App_ToastError(app, "No se pudo cargar una imagen", &err, now_ms);
+        Contador_ToastError(app, "No se pudo cargar una imagen", &err, now_ms);
     }
     return false;
 }
@@ -103,7 +103,7 @@ UiModal_EnsureDocTexture(App *app, Doc *doc, U64 asset_id, U64 now_ms)
 //
 
 function void
-UiModal_BuildCrop(App *app, U64 now_ms, AppUiAction *action)
+UiModal_BuildCrop(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
 {
     (void)now_ms;
     CropModalState *crop = &app->modal.crop;
@@ -118,30 +118,30 @@ UiModal_BuildCrop(App *app, U64 now_ms, AppUiAction *action)
     UI_ModalResult result = UI_ImageCropModal(key, &crop->image, title, note, confirm_label, null);
     if(result == UI_ModalResult_Cancel)
     {
-        action->kind = AppAction_CropCancel;
+        action->kind = ContadorAction_CropCancel;
     }
     else if(result == UI_ModalResult_Accept)
     {
-        action->kind = AppAction_CropAccept;
+        action->kind = ContadorAction_CropAccept;
     }
 }
 
 function void
-UiModal_BuildCue(App *app, U64 now_ms, AppUiAction *action)
+UiModal_BuildCue(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
 {
     CueModalState *cue = &app->modal.cue;
-    U32 doc_index = App_FindDocById(app, cue->doc_id);
-    Doc *doc = doc_index != APP_NO_DOC ? &app->docs[doc_index] : null;
+    U32 doc_index = Contador_FindDocById(app, cue->doc_id);
+    Doc *doc = doc_index != CONTADOR_NO_DOC ? &app->docs[doc_index] : null;
     Asset *asset = doc ? Model_FindAsset(&doc->model, cue->planta_asset_id) : null;
     Planta *planta = null;
     Edificio *edif = null;
-    if(doc) App_FindPlantaRef(doc, cue->planta_id, &edif, &planta);
+    if(doc) Contador_FindPlantaRef(doc, cue->planta_id, &edif, &planta);
     Croquis *croquis = null;
     if(doc)
     {
         Edificio *e2 = null;
         Bloque *b2 = null;
-        App_FindCroquisRef(doc, cue->croquis_id, &e2, &b2, &croquis);
+        Contador_FindCroquisRef(doc, cue->croquis_id, &e2, &b2, &croquis);
     }
     if(doc && asset) UiModal_EnsureDocTexture(app, doc, asset->id, now_ms);
 
@@ -203,7 +203,7 @@ UiModal_BuildCue(App *app, U64 now_ms, AppUiAction *action)
                         cue->cue_y = cue->prev_y;
                         cue->cue_w = cue->prev_w;
                         cue->cue_h = cue->prev_h;
-                        App_ToastF(app, UI_Toast_Warn, now_ms,
+                        Contador_ToastF(app, UI_Toast_Warn, now_ms,
                                    "Arrastrá para dibujar una banda un poco más grande.");
                     }
                 }
@@ -240,7 +240,7 @@ UiModal_BuildCue(App *app, U64 now_ms, AppUiAction *action)
                 {
                     if(UI_SigClicked(Ui_SmallButtonDanger(S("Quitar ubicación##cue_clear"), false)))
                     {
-                        action->kind = AppAction_CueClearRequest;
+                        action->kind = ContadorAction_CueClearRequest;
                     }
                 }
                 UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
@@ -249,28 +249,28 @@ UiModal_BuildCue(App *app, U64 now_ms, AppUiAction *action)
                 UI_BoxMake(0, S("###cue_buttons_fill"));
                 if(UI_SigClicked(Theme_ButtonNeutral(S("Cancelar##cue_cancel"), false)))
                 {
-                    action->kind = AppAction_CueCancel;
+                    action->kind = ContadorAction_CueCancel;
                 }
                 if(UI_SigClicked(Theme_ButtonPrimary(S("Guardar ubicación##cue_accept"), false)))
                 {
-                    action->kind = AppAction_CueAccept;
+                    action->kind = ContadorAction_CueAccept;
                 }
             }
     UI_ModalEnd();
 }
 
 function void
-UiModal_BuildPlantaEditor(App *app, U64 now_ms, AppUiAction *action)
+UiModal_BuildPlantaEditor(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
 {
     PlantaEditorState *pe = &app->modal.planta;
-    U32 doc_index = App_FindDocById(app, pe->doc_id);
-    Doc *doc = doc_index != APP_NO_DOC ? &app->docs[doc_index] : null;
+    U32 doc_index = Contador_FindDocById(app, pe->doc_id);
+    Doc *doc = doc_index != CONTADOR_NO_DOC ? &app->docs[doc_index] : null;
     R_Texture *tex = null;
     if(doc)
     {
         if(UiModal_EnsureDocTexture(app, doc, pe->asset_id, now_ms))
         {
-            tex = App_TextureLookup(doc, pe->asset_id);
+            tex = Contador_TextureLookup(doc, pe->asset_id);
         }
     }
 
@@ -320,7 +320,7 @@ UiModal_BuildPlantaEditor(App *app, U64 now_ms, AppUiAction *action)
             {
                 if(UI_SigClicked(Ui_SmallButtonDanger(S("Eliminar planta##planta_delete"), false)))
                 {
-                    action->kind = AppAction_PlantaEditorDelete;
+                    action->kind = ContadorAction_PlantaEditorDelete;
                 }
                 UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
                 UI_SetNextPrefSize(Axis2_Y, UI_Px(1.0f, 0.0f));
@@ -328,41 +328,41 @@ UiModal_BuildPlantaEditor(App *app, U64 now_ms, AppUiAction *action)
                 UI_BoxMake(0, S("###planta_buttons_fill"));
                 if(UI_SigClicked(Theme_ButtonNeutral(S("Cancelar##planta_cancel"), false)))
                 {
-                    action->kind = AppAction_PlantaEditorCancel;
+                    action->kind = ContadorAction_PlantaEditorCancel;
                 }
                 if(UI_SigClicked(Theme_ButtonPrimary(S("Guardar##planta_accept"), false)))
                 {
-                    action->kind = AppAction_PlantaEditorAccept;
+                    action->kind = ContadorAction_PlantaEditorAccept;
                 }
             }
     UI_ModalEnd();
 }
 
 function void
-UiModal_BuildPrompt(App *app, U64 now_ms, AppUiAction *action)
+UiModal_BuildPrompt(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
 {
     (void)now_ms;
     TextPromptState *prompt = &app->modal.prompt;
     UI_Key key = UI_KeyFromCString("###prompt_modal");
     UI_ModalResult result = UI_TextPromptDialog(
         key,
-        App_TextView(prompt->title, prompt->title_len),
-        App_TextView(prompt->label, prompt->label_len),
+        Contador_TextView(prompt->title, prompt->title_len),
+        Contador_TextView(prompt->label, prompt->label_len),
         &prompt->edit,
         &prompt->focus_pending,
-        App_TextView(prompt->confirm_label, prompt->confirm_len));
+        Contador_TextView(prompt->confirm_label, prompt->confirm_len));
     if(result == UI_ModalResult_Cancel)
     {
-        action->kind = AppAction_PromptCancel;
+        action->kind = ContadorAction_PromptCancel;
     }
     else if(result == UI_ModalResult_Accept)
     {
-        action->kind = AppAction_PromptAccept;
+        action->kind = ContadorAction_PromptAccept;
     }
 }
 
 function void
-UiModal_BuildGuide(App *app, U64 now_ms, AppUiAction *action)
+UiModal_BuildGuide(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
 {
     (void)app;
     (void)now_ms;
@@ -415,14 +415,14 @@ UiModal_BuildGuide(App *app, U64 now_ms, AppUiAction *action)
                 UI_BoxMake(0, S("###guide_buttons_fill"));
                 if(UI_SigClicked(Theme_ButtonPrimary(S("Cerrar##guide_close"), false)))
                 {
-                    action->kind = AppAction_GuideClose;
+                    action->kind = ContadorAction_GuideClose;
                 }
             }
     UI_ModalEnd();
 }
 
 function void
-UiModal_Build(App *app, U64 now_ms, AppUiAction *action)
+UiModal_Build(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
 {
     switch(app->modal.kind)
     {

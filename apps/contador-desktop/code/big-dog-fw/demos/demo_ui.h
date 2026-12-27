@@ -3,6 +3,8 @@
 // Demo UI del framework. Se incluye desde main.cpp dentro del único TU, después
 // de los helpers de texturas e iconos que usa.
 
+#include "demo_audio_viz.h"
+
 //
 // PANEL TEMPORAL DE WIDGETS (movido desde main.cpp)
 //
@@ -19,8 +21,8 @@ DemoUI_BuildLegacyPanel(void)
     UI_SetNextPrefSize(Axis2_X, UI_EmSize(18.5f, 1.0f));
     UI_SetNextPad(UI_Em(0.8f));
     UI_SetNextGap(UI_Em(0.4f));
-    UI_SetNextBg(V4(0.070f, 0.080f, 0.100f, 0.96f));
-    UI_SetNextBorderColor(V4(0.30f, 0.34f, 0.40f, 1.0f));
+    UI_SetNextBg(Theme_Alpha(Theme_Panel, 0.96f));
+    UI_SetNextBorderColor(Theme_Line);
 
     UI_Box *panel = UI_BoxMake(UI_BoxFlag_Floating |
                                UI_BoxFlag_DrawBackground |
@@ -77,37 +79,6 @@ DemoUI_BuildLegacyPanel(void)
         }
         UI_Scrollbar(list, Axis2_Y);
     }
-
-    // snippets de texto a varios tamaños
-    {
-        const U32 snippet_sizes[] = {11, 16, 22};
-
-        UI_SetNextFixedPos(V2(772.0f, 48.0f));
-        UI_SetNextPrefSize(Axis2_X, UI_Px(500.0f, 1.0f));
-        UI_SetNextPad(UI_Em(0.5f));
-        UI_SetNextGap(UI_Em(0.35f));
-        UI_SetNextBg(V4(0.070f, 0.080f, 0.100f, 0.96f));
-        UI_SetNextBorderColor(V4(0.30f, 0.34f, 0.40f, 1.0f));
-        UI_Box *type_panel = UI_BoxMake(UI_BoxFlag_Floating |
-                                        UI_BoxFlag_DrawBackground |
-                                        UI_BoxFlag_DrawBorder,
-                                        S("###type_scale_panel"));
-        UI_Parent(type_panel)
-        {
-            for(U32 i = 0; i < ArrayCount(snippet_sizes); i += 1)
-            {
-                UI_TextSize((F32)snippet_sizes[i])
-                {
-                    UI_Text(String8_Format(g_ui.frame_arena,
-                                            "%u · The quick brown fox jumps over\n"
-                                            "     the lazy dog. 0123456789\n"
-                                            "!@#$%%^&*()_+-=[]{};:'\",.<>/?\\|~`\n"
-                                            "ÁÉÍÓÚ áéíóú ñÑ ¿¡«»©®£¥§¬°±µ¶·",
-                                            snippet_sizes[i]));
-                }
-            }
-        }
-    }
 }
 
 //
@@ -137,6 +108,18 @@ typedef enum DemoNotice
 } DemoNotice;
 
 global_var B32 g_demo_show_legacy = false;
+global_var B32 g_demo_dark_mode = false;
+
+// Fonts available to the type panel dropdown (filled by the app entry).
+typedef struct DemoFontChoice
+{
+    const char *name;
+    U32 face_index;
+} DemoFontChoice;
+
+global_var DemoFontChoice g_demo_fonts[FONT_MAX_FACES];
+global_var U32 g_demo_font_count;
+global_var U32 g_demo_font_face;
 global_var B32 g_demo_use_image_bg = true;
 global_var Vec4F32 g_demo_color = {0.95f, 0.45f, 0.15f, 1.0f};
 global_var UI_ColorPickerState g_demo_color_state;
@@ -156,6 +139,12 @@ global_var DemoNotice g_demo_notice;
 global_var Vec2F32 g_demo_mouse_world;
 global_var B8 g_demo_mouse_over;
 global_var B8 g_demo_close_hint;
+
+global_var AudioClip g_demo_audio_tone;
+global_var AudioHandle g_demo_audio_loop = AUDIO_HANDLE_INVALID;
+global_var U32 g_demo_main_tab = 0; // 0 = polígonos, 1 = visualizador de audio
+global_var U32 g_demo_tab_order[2] = {0, 1};
+global_var UI_TabStripState g_demo_tab_strip_state;
 
 function F32
 DemoUI_Cross(Vec2F32 a, Vec2F32 b, Vec2F32 c)
@@ -457,13 +446,43 @@ DemoUI_DrawCanvas(R_DrawList *dl, UI_CanvasView view, Rng2F32 clip, void *user)
 }
 
 function void
-DemoUI_Init(void)
+DemoUI_InitAudio(Arena *arena)
 {
+    const U32 sample_rate = 44100;
+    const U32 frame_count = sample_rate;
+    S16 *samples = PushArray(arena, S16, frame_count * 2);
+    const F32 two_pi = 6.28318530718f;
+    for(U32 i = 0; i < frame_count; i += 1)
+    {
+        F32 t = (F32)i / (F32)sample_rate;
+        F32 envelope = 1.0f;
+        U32 fade = sample_rate / 100; // 10 ms anti-click fade
+        if(i < fade) envelope = (F32)i / (F32)fade;
+        if(i + fade > frame_count) envelope = (F32)(frame_count - 1 - i) / (F32)fade;
+        F32 value = (sinf(two_pi * 440.0f * t) * 0.22f +
+                     sinf(two_pi * 660.0f * t) * 0.10f) * envelope;
+        S16 sample = (S16)(value * 32767.0f);
+        samples[i * 2 + 0] = sample;
+        samples[i * 2 + 1] = sample;
+    }
+    g_demo_audio_tone.samples = samples;
+    g_demo_audio_tone.frame_count = frame_count;
+    g_demo_audio_tone.sample_rate = sample_rate;
+    g_demo_audio_tone.channels = 2;
+    g_demo_audio_loop = AUDIO_HANDLE_INVALID;
+}
+
+function void
+DemoUI_Init(Arena *arena)
+{
+    DemoUI_InitAudio(arena);
+    DemoAudioViz_Init();
+
     char image_path[MAX_PATH];
-    App_Path(image_path, sizeof(image_path), "..\\assets\\images\\mc.jpg");
+    Platform_Path(image_path, sizeof(image_path), "..\\assets\\images\\mc.jpg");
     String8 image_path8 = String8_FromCString(image_path);
     ErrorStatus image_err = {};
-    if(!D3D11_TextureLoadImage(image_path8, false, &g_demo_image, &image_err))
+    if(!D3D11_TextureLoadImage(arena, image_path8, false, &g_demo_image, &image_err))
     {
         ErrorStatus_AddContext(&image_err, "DemoUI_Init");
         ErrorStatus_Report(&image_err);
@@ -492,7 +511,81 @@ DemoUI_Init(void)
 function void
 DemoUI_Shutdown(void)
 {
+    DemoAudioViz_Shutdown();
     D3D11_TextureRelease(&g_demo_image);
+}
+
+// Panel de muestra de texto a distintos tamaños (siempre visible en el demo).
+function void
+DemoUI_BuildTypePanel(void)
+{
+    const F32 sizes[] = {9.0f, 10.0f, 11.0f, 12.0f, 14.0f, 16.0f, 18.0f, 20.0f, 24.0f, 28.0f, 32.0f};
+
+    UI_SetNextFixedPos(V2(780.0f, 72.0f));
+    UI_SetNextPrefSize(Axis2_X, UI_Px(480.0f, 1.0f));
+    UI_SetNextPad(UI_Em(0.7f));
+    UI_SetNextGap(UI_Em(0.25f));
+    UI_SetNextBg(Theme_Alpha(Theme_Panel, 0.94f));
+    UI_SetNextBorderColor(Theme_Line);
+
+    UI_Box *panel = UI_BoxMake(UI_BoxFlag_Floating |
+                               UI_BoxFlag_DrawBackground |
+                               UI_BoxFlag_DrawBorder |
+                               UI_BoxFlag_Clip,
+                               S("###demo_type_panel"));
+    UI_Parent(panel)
+    {
+        UI_TextSize(15.0f)
+        {
+            UI_Text(S("Texto · tamaños"));
+        }
+
+        // selector de fuente: las muestras de abajo usan la cara elegida
+        if(g_demo_font_count > 0)
+        {
+            UI_SelectOption options[FONT_MAX_FACES] = {};
+            const char *selected_name = g_demo_fonts[0].name;
+            for(U32 i = 0; i < g_demo_font_count; i += 1)
+            {
+                options[i].label = String8_FromCString(g_demo_fonts[i].name);
+                options[i].value = (U64)g_demo_fonts[i].face_index;
+                if(g_demo_fonts[i].face_index == g_demo_font_face)
+                {
+                    selected_name = g_demo_fonts[i].name;
+                }
+            }
+
+            UI_SelectOpt sel_opt = UI_SelectOptDefault();
+            sel_opt.width = 240.0f;
+            sel_opt.font_size = 13.0f;
+
+            UI_SelectResult sel = UI_Select(
+                UI_KeyFromString(panel->key, S("###type_font")),
+                String8_FromCString(selected_name),
+                options, g_demo_font_count, (U64)g_demo_font_face, sel_opt);
+            if(sel.changed)
+            {
+                g_demo_font_face = (U32)sel.value;
+            }
+        }
+
+        UI_FontFace(g_demo_font_face)
+        {
+            for(U32 i = 0; i < ArrayCount(sizes); i += 1)
+            {
+                F32 size = sizes[i];
+                UI_TextSize(size)
+                {
+                    UI_Text(String8_Format(g_ui.frame_arena, "%u · Quick brown fox", (U32)size));
+                }
+            }
+
+            UI_TextSize(14.0f)
+            {
+                UI_Text(S("ÁÉÍÓÚÜÑ áéíóúüñ ¿¡«» 0123456789"));
+            }
+        }
+    }
 }
 
 function void
@@ -511,20 +604,24 @@ DemoUI_Build(void)
         UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
         UI_SetNextPad(UI_Em(0.9f));
         UI_SetNextGap(UI_Em(0.6f));
-        UI_SetNextBg(V4(0.070f, 0.080f, 0.100f, 1.0f));
-        UI_SetNextBorderColor(V4(0.30f, 0.34f, 0.40f, 1.0f));
+        UI_SetNextBg(Theme_Panel);
+        UI_SetNextBorderColor(Theme_Line);
 
         UI_Box *sidebar = UI_BoxMake(UI_BoxFlag_DrawBackground |
                                      UI_BoxFlag_DrawBorder |
-                                     UI_BoxFlag_Clip,
+                                     UI_BoxFlag_Clip |
+                                     UI_BoxFlag_ScrollY |
+                                     UI_BoxFlag_AllowOverflowY,
                                      S("###demo_sidebar"));
         UI_Parent(sidebar)
         {
             UI_TextSize(22.0f)
             {
-                UI_Text(S("Polígonos 2D"));
+                UI_Text(g_demo_main_tab == 0 ? S("Polígonos 2D") : S("Audio"));
             }
 
+            if(g_demo_main_tab == 0)
+            {
             UI_ColorPicker(UI_KeyFromString(sidebar->key, S("###color_picker")),
                            &g_demo_color_state, &g_demo_color, true);
 
@@ -535,7 +632,43 @@ DemoUI_Build(void)
             UI_BoxMake(UI_BoxFlag_DrawBorder, S("###current_color"));
 
             UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.4f, 0.0f));
+            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.4f, 1.0f));
+            UI_SetNextPad(0.0f);
+            UI_SetNextGap(UI_Em(0.5f));
+            UI_Box *audio_row = UI_BoxMake(UI_BoxFlag_LayoutRow, S("###demo_audio"));
+            UI_Parent(audio_row)
+            {
+                if(UI_SigClicked(UI_Button(S("Play"))))
+                {
+                    AudioPlayDesc desc = {};
+                    Audio_Play(&g_demo_audio_tone, desc);
+                }
+                if(UI_SigClicked(UI_Button(S("Loop"))))
+                {
+                    B8 loop_playing = Audio_IsPlaying(g_demo_audio_loop);
+                    if(!loop_playing)
+                    {
+                        AudioPlayDesc desc = {};
+                        desc.loop = true;
+                        desc.volume_db = -6.0f;
+                        g_demo_audio_loop = Audio_Play(&g_demo_audio_tone, desc);
+                    }
+                }
+                if(UI_SigClicked(UI_Button(S("Stop"))))
+                {
+                    Audio_Stop(g_demo_audio_loop);
+                    g_demo_audio_loop = AUDIO_HANDLE_INVALID;
+                    Audio_StopAll();
+                }
+            }
+            UI_TextSize(13.0f)
+            {
+                B8 audio_available = Audio_IsAvailable();
+                UI_Text(audio_available ? S("audio: on") : S("audio: off"));
+            }
+
+            UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
+            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.4f, 1.0f));
             UI_SetNextPad(0.0f);
             UI_SetNextGap(UI_Em(0.5f));
             UI_Box *options = UI_BoxMake(UI_BoxFlag_LayoutRow, S("###demo_options"));
@@ -543,6 +676,14 @@ DemoUI_Build(void)
             {
                 UI_Checkbox(&g_demo_use_image_bg, S("Fondo imagen"));
                 UI_Checkbox(&g_demo_show_legacy, S("Widgets"));
+            }
+
+            B32 was_dark = g_demo_dark_mode;
+            UI_Checkbox(&g_demo_dark_mode, S("Modo oscuro"));
+            if(g_demo_dark_mode != was_dark)
+            {
+                Theme_SetMode(g_demo_dark_mode ? ThemeMode_Dark : ThemeMode_Light);
+                Host_RequestFrame();
             }
 
             UI_TextSize(15.0f)
@@ -553,7 +694,7 @@ DemoUI_Build(void)
             }
 
             UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.5f, 0.0f));
+            UI_SetNextPrefSize(Axis2_Y, UI_EmSize(1.5f, 1.0f));
             UI_SetNextPad(0.0f);
             UI_SetNextGap(UI_Em(0.5f));
             UI_Box *actions = UI_BoxMake(UI_BoxFlag_LayoutRow, S("###demo_actions"));
@@ -577,8 +718,90 @@ DemoUI_Build(void)
             {
                 UI_Text(String8_Format(g_ui.frame_arena, "polígonos: %u", g_demo_poly_count));
             }
+            }
+            else
+            {
+                DemoAudioViz_BuildSidebar();
+            }
         }
+        UI_Scrollbar(sidebar, Axis2_Y);
 
+        //- columna derecha: pestañas (polígonos / visualizador de audio) + contenido
+        UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+        UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
+        UI_SetNextPad(0.0f);
+        UI_SetNextGap(0.0f);
+        UI_SetNextLayoutKind(UI_Layout_Column);
+        UI_Box *right = UI_BoxMake(0, S("###demo_right"));
+        UI_Parent(right)
+        {
+            UI_TabStripOpt strip_opt = UI_TabStripOptDefault();
+            UI_Box *strip = UI_TabStripBegin(UI_KeyFromString(right->key, S("###demo_main_tabs")),
+                                             strip_opt, &g_demo_tab_strip_state);
+
+            for(U32 tab_i = 0; tab_i < 2; tab_i += 1)
+            {
+                U32 tab_id = g_demo_tab_order[tab_i];
+
+                UI_TabItemOpt tab_opt = {};
+                tab_opt.label = tab_id == 0 ? S("Polígonos") : S("Visualizador MP3");
+                tab_opt.active = (g_demo_main_tab == tab_id);
+                tab_opt.closable = false;
+
+                UI_Key tab_key = tab_id == 0
+                                     ? UI_KeyFromString(strip->key, S("###tab_polygons"))
+                                     : UI_KeyFromString(strip->key, S("###tab_audio"));
+                UI_TabItemResult tab = UI_TabItem(tab_key, tab_opt);
+                if(UI_SigClicked(tab.sig))
+                {
+                    g_demo_main_tab = tab_id;
+                }
+            }
+
+            UI_TabStripResult strip_result = UI_TabStripEnd();
+            if(strip_result.activate_index >= 0 && strip_result.activate_index < 2)
+            {
+                g_demo_main_tab = g_demo_tab_order[strip_result.activate_index];
+            }
+            if(strip_result.move_from >= 0 && strip_result.move_to >= 0)
+            {
+                S32 from = strip_result.move_from;
+                S32 to = strip_result.move_to;
+                if(from < 2 && to < 2 && from != to)
+                {
+                    U32 moved = g_demo_tab_order[from];
+                    if(from < to)
+                    {
+                        for(S32 i = from; i < to; i += 1)
+                        {
+                            g_demo_tab_order[i] = g_demo_tab_order[i + 1];
+                        }
+                    }
+                    else
+                    {
+                        for(S32 i = from; i > to; i -= 1)
+                        {
+                            g_demo_tab_order[i] = g_demo_tab_order[i - 1];
+                        }
+                    }
+                    g_demo_tab_order[to] = moved;
+                }
+            }
+
+            UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
+            UI_SetNextPrefSize(Axis2_Y, UI_Fill(1.0f, 1.0f));
+            UI_SetNextPad(0.0f);
+            UI_SetNextGap(0.0f);
+            UI_SetNextLayoutKind(UI_Layout_Column);
+            UI_Box *content = UI_BoxMake(0, S("###demo_tab_content"));
+            UI_Parent(content)
+            {
+            if(g_demo_main_tab == 1)
+            {
+                DemoAudioViz_BuildMain();
+            }
+            else
+            {
         //- área principal: canvas con la imagen como fondo en espacio del mundo
         UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
         UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
@@ -604,6 +827,7 @@ DemoUI_Build(void)
                 opt.background = UI_BackgroundColor(fallback);
             }
             opt.fit_on_init = true;
+            opt.zoom_enabled = true;
 
             UI_CanvasInput canvas_in = UI_Canvas(
                 UI_KeyFromString(canvas_host->key, S("###canvas")),
@@ -702,10 +926,18 @@ DemoUI_Build(void)
                 }
             }
         }
+            }
+            }
+        }
     }
 
-    if(g_demo_show_legacy)
+    if(g_demo_main_tab == 0)
     {
-        DemoUI_BuildLegacyPanel();
+        DemoUI_BuildTypePanel();
+
+        if(g_demo_show_legacy)
+        {
+            DemoUI_BuildLegacyPanel();
+        }
     }
 }
