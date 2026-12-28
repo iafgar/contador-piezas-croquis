@@ -30,7 +30,7 @@ App_Config(void)
     AppConfig config = {};
     config.window_title = S("Contador de piezas");
     config.mode = HostMode_App;
-    config.theme = ThemeMode_Dark;
+    config.theme = ThemeMode_Light;
     config.msaa_samples = 1;
     config.depth_stencil = HostToggle_Off;
     config.default_font_size = APP_CONF_FONT_SIZE_DEFAULT;

@@ -19,7 +19,7 @@ UiModal_CueDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *u
     Asset *asset = Model_FindAsset(&doc->model, modal->cue.planta_asset_id);
 
     R_SetClip(dl, clip);
-    R_PushRect(dl, rect, V4(0.02f, 0.03f, 0.055f, 1.0f));
+    R_PushRect(dl, rect, Theme_Bg);
     if(!asset || asset->width == 0 || asset->height == 0)
     {
         Font *font = UI_FontAtSize(g_ui.font_atlas, 13);
@@ -69,7 +69,7 @@ UiModal_CueDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *u
         S32 h = (S32)Floor(modal->cue.cue_h + 0.5f);
         if(w < 1) w = 1;
         if(h < 1) h = 1;
-        UI_PushImageBand(dl, page, scale, x, y, w, h, V4(0.94f, 0.27f, 0.27f, 1.0f), 2.0f);
+        UI_PushImageBand(dl, page, scale, x, y, w, h, Theme_Danger, 2.0f);
         if(current)
         {
             Rng2F32 band = Rng2F32_FromXYWH(page.p0.x + (F32)x * scale,
@@ -77,7 +77,7 @@ UiModal_CueDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *u
                                             Max(3.0f, (F32)w * scale),
                                             Max(3.0f, (F32)h * scale));
             UI_PushImageBandLabel(dl, page, band, ModelStr512_View(&current->nombre),
-                                  V4(0.94f, 0.27f, 0.27f, 1.0f));
+                                  Theme_Danger);
         }
     }
     R_SetClip(dl, clip);

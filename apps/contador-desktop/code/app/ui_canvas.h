@@ -38,7 +38,7 @@ UiCanvas_DrawKeyLabel(R_DrawList *dl, F32 cx, F32 cy, String8 text, B8 complete)
     F32 w = measured.x + 12.0f;
     F32 h = 18.0f;
     Rng2F32 pill = Rng2F32_FromXYWH(cx - w * 0.5f, cy - h * 0.5f, w, h);
-    R_PushRoundRect(dl, pill, 4.0f, V4(0.04f, 0.07f, 0.13f, 0.88f));
+    R_PushRoundRect(dl, pill, 4.0f, Theme_Alpha(Theme_Panel2, 0.90f));
     R_PushRect(dl, Rng2F32_FromXYWH(pill.p0.x + 4.0f, pill.p0.y, Max(0.0f, w - 8.0f), 1.0f),
                complete ? Theme_Alpha(Theme_Accent, 0.75f) : Theme_Alpha(Theme_Danger, 0.75f));
     F32 baseline = pill.p0.y + (h + (font->ascent - font->descent)) * 0.5f - 1.0f;
@@ -55,13 +55,9 @@ UiCanvas_DrawPiece(R_DrawList *dl, const Croquis *croquis, const Pieza *pieza, R
     if(!croquis || !pieza || pieza->polygon_count < 2 || !pieza->polygon) return;
     B8 complete = Pieza_HasRequired(pieza);
 
-    Vec4F32 fill = complete ? V4(0.22f, 0.74f, 0.97f, 0.10f) : V4(0.98f, 0.44f, 0.52f, 0.11f);
+    Vec4F32 fill = complete ? Theme_Alpha(Theme_Accent, 0.10f) : Theme_Alpha(Theme_Danger, 0.11f);
     Vec4F32 border = complete ? Theme_Accent : Theme_Danger;
-    if(selected)
-    {
-        border = complete ? V4(0.62f, 0.88f, 1.0f, 1.0f) : V4(1.0f, 0.82f, 0.86f, 1.0f);
-    }
-    else
+    if(!selected)
     {
         border.a = 0.82f;
     }
@@ -92,8 +88,8 @@ UiCanvas_DrawPiece(R_DrawList *dl, const Croquis *croquis, const Pieza *pieza, R
             F32 s = 9.0f;
             Rng2F32 handle = Rng2F32_FromXYWH(Floor(p.x) - s * 0.5f, Floor(p.y) - s * 0.5f, s, s);
             R_PushRect(dl, Rng2F32_FromXYWH(handle.p0.x - 1.0f, handle.p0.y - 1.0f, s + 2.0f, s + 2.0f),
-                       V4(0.05f, 0.52f, 0.72f, 1.0f));
-            R_PushRect(dl, handle, V4(0.97f, 0.98f, 0.99f, 1.0f));
+                       Theme_Accent);
+            R_PushRect(dl, handle, Theme_Page);
         }
     }
 
@@ -160,7 +156,7 @@ UiCanvas_Draw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *use
     }
 
     // Page border.
-    Vec4F32 edge = V4(0.58f, 0.64f, 0.72f, 0.35f);
+    Vec4F32 edge = Theme_Alpha(Theme_Muted, 0.35f);
     R_PushRect(dl, Rng2F32_FromXYWH(page.p0.x, page.p0.y, Rng2F32_Width(page), 1.0f), edge);
     R_PushRect(dl, Rng2F32_FromXYWH(page.p0.x, page.p1.y - 1.0f, Rng2F32_Width(page), 1.0f), edge);
     R_PushRect(dl, Rng2F32_FromXYWH(page.p0.x, page.p0.y, 1.0f, Rng2F32_Height(page)), edge);
@@ -195,17 +191,17 @@ UiCanvas_Draw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *use
                 R_PushLine(dl, pointer, first, 1.0f, Theme_Alpha(draft_color, 0.45f));
             }
             Rng2F32 ph = Rng2F32_FromXYWH(pointer.x - 4.0f, pointer.y - 4.0f, 8.0f, 8.0f);
-            R_PushRect(dl, ph, V4(0.05f, 0.52f, 0.72f, 1.0f));
+            R_PushRect(dl, ph, Theme_Accent);
             R_PushRect(dl, Rng2F32_FromXYWH(pointer.x - 3.0f, pointer.y - 3.0f, 6.0f, 6.0f),
-                       V4(0.97f, 0.98f, 0.99f, 1.0f));
+                       Theme_Page);
         }
         for(U32 i = 0; i < draft->count; i += 1)
         {
             Vec2F32 p = UI_View2D_ToScreen(rect, view, draft->points[i]);
             Rng2F32 h = Rng2F32_FromXYWH(Floor(p.x) - 4.0f, Floor(p.y) - 4.0f, 8.0f, 8.0f);
-            R_PushRect(dl, h, V4(0.05f, 0.52f, 0.72f, 1.0f));
+            R_PushRect(dl, h, Theme_Accent);
             R_PushRect(dl, Rng2F32_FromXYWH(h.p0.x + 1.0f, h.p0.y + 1.0f, 6.0f, 6.0f),
-                       V4(0.97f, 0.98f, 0.99f, 1.0f));
+                       Theme_Page);
         }
     }
 
@@ -273,7 +269,7 @@ UiCanvas_MinimapDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, vo
     }
     if(croquis->has_cue)
     {
-        Vec4F32 red = V4(0.94f, 0.27f, 0.27f, 1.0f);
+        Vec4F32 red = Theme_Danger;
         UI_PushImageBand(dl, page, scale, croquis->cue.x, croquis->cue.y, croquis->cue.w,
                          croquis->cue.h, red, 1.8f);
         Rng2F32 band = Rng2F32_FromXYWH(page.p0.x + (F32)croquis->cue.x * scale,
@@ -291,7 +287,7 @@ UiCanvas_MinimapDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, vo
             F32 w = m.x + 14.0f;
             F32 x = rect.p0.x + (Rng2F32_Width(rect) - w) * 0.5f;
             F32 y = rect.p1.y - 24.0f;
-            R_PushRect(dl, Rng2F32_FromXYWH(x, y, w, 18.0f), V4(0.04f, 0.07f, 0.13f, 0.85f));
+            R_PushRect(dl, Rng2F32_FromXYWH(x, y, w, 18.0f), Theme_Alpha(Theme_Panel2, 0.88f));
             F32 baseline = y + (18.0f + (font->ascent - font->descent)) * 0.5f - 1.0f;
             R_PushText(dl, font, x + 7.0f, baseline, text, Theme_Danger);
         }

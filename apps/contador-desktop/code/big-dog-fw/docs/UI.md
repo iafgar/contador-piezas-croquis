@@ -777,7 +777,7 @@ Headers incluidos desde `fw.h` después de `ui.h` (todos agnósticos de la app):
 
 Headers de widgets:
 
-- `ui_theme.h`: paleta oscura (`Theme_*`), radios (`Theme_Radius_Sm/Md/Lg`),
+- `ui_theme.h`: paleta clara/oscura (`Theme_*`), radios (`Theme_Radius_Sm/Md/Lg`),
   `Theme_Alpha`, botones y botones chicos (`Theme_Button*`, `Ui_SmallButton*`, variantes
   `*Toggle`), `Ui_HeaderText`/`Ui_SectionLabel`, `Ui_HintText`, `Ui_WrappedText`,
   `Ui_AlertBox`, `UI_ImagePanel`, `Ui_ImageThumb` (miniatura enmarcada con fallback),

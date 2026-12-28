@@ -3796,7 +3796,7 @@ UI_DrawBox(R_DrawList *dl, UI_Box *box, Rng2F32 clip)
                        Rng2F32_FromXYWH(rect.p1.x - bar_width - UI_EmFromFont(box->font, 0.05f),
                                        rect.p1.y - UI_EmFromFont(box->font, 0.1f) - (F32)i * UI_EmFromFont(box->font, 0.15f),
                                        bar_width, 1.0f),
-                       V4(1.0f, 1.0f, 1.0f, 0.30f * box->opacity));
+                       Theme_Alpha(Theme_Muted, 0.35f * box->opacity));
         }
     }
 
@@ -5624,13 +5624,13 @@ UI_CanvasScrollSetFromMouse(UI_CanvasState *state, Rng2F32 viewport, Rng2F32 tra
 function void
 UI_CanvasDrawScroll(R_DrawList *dl, Rng2F32 rect, UI_CanvasState *state, Axis2 axis)
 {
-    R_PushRect(dl, rect, V4(0.02f, 0.025f, 0.035f, 0.60f));
+    R_PushRect(dl, rect, Theme_Alpha(Theme_Line, 0.35f));
 
     B8 needed = false;
     Rng2F32 thumb = UI_CanvasScrollThumbRect(state, rect, axis, &needed);
     if(needed)
     {
-        R_PushRect(dl, thumb, V4(0.55f, 0.60f, 0.70f, 0.95f));
+        R_PushRect(dl, thumb, Theme_Alpha(Theme_Muted, 0.75f));
     }
 }
 
