@@ -13,7 +13,7 @@ UiTray_OrDash(String8 text)
 }
 
 function void
-UiTray_Build(ContadorApp *app, ContadorUiAction *action)
+UiTray_Build(ContadorApp *app, ContadorActionQueue *actions)
 {
     Doc *doc = Contador_ActiveDoc(app);
     Edificio *e = null;
@@ -123,7 +123,10 @@ UiTray_Build(ContadorApp *app, ContadorUiAction *action)
                 UI_Signal card_sig = UI_SignalFromBox(card);
                 if(UI_SigClicked(card_sig))
                 {
-                    doc->ui.sel_pieza = pieza->id;
+                    ContadorUiAction *select = Contador_ActionPush(actions, ContadorAction_SelectPieza);
+                    select->doc_id = doc->id;
+                    select->id = croquis->id;
+                    select->id2 = pieza->id;
                 }
                 UI_Parent(card)
                 {
@@ -191,7 +194,7 @@ UiTray_Build(ContadorApp *app, ContadorUiAction *action)
                                     String8_Format(g_ui.frame_arena, "x##piece_del_%llu",
                                                    (unsigned long long)pieza->id), false)))
                             {
-                                action->kind = ContadorAction_RequestDeletePieza;
+                                ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_RequestDeletePieza);
                                 action->id = croquis->id;
                                 action->id2 = pieza->id;
                             }

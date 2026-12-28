@@ -60,7 +60,7 @@ UiShell_Breadcrumb(Arena *arena, Doc *doc)
 }
 
 function void
-UiShell_Topbar(ContadorApp *app, ContadorUiAction *action)
+UiShell_Topbar(ContadorApp *app, ContadorActionQueue *actions)
 {
     Doc *doc = Contador_ActiveDoc(app);
 
@@ -117,19 +117,19 @@ UiShell_Topbar(ContadorApp *app, ContadorUiAction *action)
         UI_SetNextHoverText(S("Agrupa piezas por clave o referencia (hito 9)."));
         if(UI_SigClicked(Theme_ButtonGhost(S("Repetidas##top_rep"), false)))
         {
-            action->kind = ContadorAction_ShowRepetidas;
+            Contador_ActionPush(actions, ContadorAction_ShowRepetidas);
         }
 
         UI_SetNextHoverText(S("Guardar y compactar (Ctrl+S)"));
         if(UI_SigClicked(Theme_ButtonPrimary(S("Guardar##top_save"), doc == null)))
         {
-            action->kind = ContadorAction_Save;
+            Contador_ActionPush(actions, ContadorAction_Save);
         }
 
         UI_SetNextHoverText(S("Exportar una copia CBOR limpia"));
         if(UI_SigClicked(Theme_ButtonNeutral(S("Exportar##top_export"), doc == null)))
         {
-            action->kind = ContadorAction_Export;
+            Contador_ActionPush(actions, ContadorAction_Export);
         }
 
         if(doc)
@@ -171,8 +171,9 @@ UiShell_Topbar(ContadorApp *app, ContadorUiAction *action)
 }
 
 function void
-UiShell_Tabs(ContadorApp *app, ContadorUiAction *action)
+UiShell_Tabs(ContadorApp *app, ContadorActionQueue *actions)
 {
+    U32 actions_before = actions->count;
     UI_TabStripOpt opt = UI_TabStripOptDefault();
     UI_Box *strip = UI_TabStripBegin(UI_KeyFromCString("###tab_strip"), opt, &app->tab_strip);
     {
@@ -215,12 +216,12 @@ UiShell_Tabs(ContadorApp *app, ContadorUiAction *action)
             UI_TabItemResult tab = UI_TabItem(tab_key, item);
             if(UI_SigClicked(tab.sig))
             {
-                action->kind = ContadorAction_SwitchTab;
+                ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_SwitchTab);
                 action->index = i;
             }
             if(tab.close_clicked)
             {
-                action->kind = ContadorAction_CloseDoc;
+                ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_CloseDoc);
                 action->index = i;
             }
         }
@@ -230,26 +231,26 @@ UiShell_Tabs(ContadorApp *app, ContadorUiAction *action)
         UI_SetNextHoverText(S("Nuevo documento (.cbor)"));
         if(UI_SigClicked(Theme_ButtonGhost(S("+##tab_new"), false)))
         {
-            action->kind = ContadorAction_NewDoc;
+            Contador_ActionPush(actions, ContadorAction_NewDoc);
         }
 
         UI_SetNextHoverText(S("Abrir documento .cbor (Ctrl+O)"));
         if(UI_SigClicked(Theme_ButtonGhost(S("Abrir...##tab_open"), false)))
         {
-            action->kind = ContadorAction_OpenDialog;
+            Contador_ActionPush(actions, ContadorAction_OpenDialog);
         }
     }
     UI_TabStripResult strip_result = UI_TabStripEnd();
-    if(action->kind == ContadorAction_None)
+    if(actions->count == actions_before)
     {
         if(strip_result.activate_index >= 0)
         {
-            action->kind = ContadorAction_SwitchTab;
+            ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_SwitchTab);
             action->index = (U32)strip_result.activate_index;
         }
         else if(strip_result.move_from >= 0 && strip_result.move_to >= 0)
         {
-            action->kind = ContadorAction_MoveTab;
+            ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_MoveTab);
             action->index = (U32)strip_result.move_from;
             action->index2 = (U32)strip_result.move_to;
         }
@@ -257,7 +258,7 @@ UiShell_Tabs(ContadorApp *app, ContadorUiAction *action)
 }
 
 function void
-UiShell_EmptyHost(ContadorApp *app, ContadorUiAction *action)
+UiShell_EmptyHost(ContadorApp *app, ContadorActionQueue *actions)
 {
     Doc *doc = Contador_ActiveDoc(app);
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
@@ -305,15 +306,15 @@ UiShell_EmptyHost(ContadorApp *app, ContadorUiAction *action)
                 {
                     if(UI_SigClicked(Theme_ButtonPrimary(S("Nuevo##welcome_new"), false)))
                     {
-                        action->kind = ContadorAction_NewDoc;
+                        Contador_ActionPush(actions, ContadorAction_NewDoc);
                     }
                     if(UI_SigClicked(Theme_ButtonNeutral(S("Abrir...##welcome_open"), false)))
                     {
-                        action->kind = ContadorAction_OpenDialog;
+                        Contador_ActionPush(actions, ContadorAction_OpenDialog);
                     }
                     if(UI_SigClicked(Theme_ButtonGhost(S("Cargar ejemplo##welcome_example"), false)))
                     {
-                        action->kind = ContadorAction_ShowExample;
+                        Contador_ActionPush(actions, ContadorAction_ShowExample);
                     }
                 }
             }
@@ -347,7 +348,7 @@ UiShell_EmptyHost(ContadorApp *app, ContadorUiAction *action)
 }
 
 function void
-UiShell_CenterWork(ContadorApp *app, ContadorUiAction *action)
+UiShell_CenterWork(ContadorApp *app, ContadorActionQueue *actions)
 {
     Doc *doc = Contador_ActiveDoc(app);
     Edificio *e = null;
@@ -364,18 +365,18 @@ UiShell_CenterWork(ContadorApp *app, ContadorUiAction *action)
     {
         if(croquis)
         {
-            UiCanvas_Build(app, action);
+            UiCanvas_Build(app, actions);
         }
         else
         {
-            UiShell_EmptyHost(app, action);
+            UiShell_EmptyHost(app, actions);
         }
-        UiTray_Build(app, action);
+        UiTray_Build(app, actions);
     }
 }
 
 function void
-UiShell_Body(ContadorApp *app, ContadorUiAction *action)
+UiShell_Body(ContadorApp *app, ContadorActionQueue *actions)
 {
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Fill(1.0f, 1.0f));
@@ -386,17 +387,15 @@ UiShell_Body(ContadorApp *app, ContadorUiAction *action)
     UI_Box *body = UI_BoxMake(0, S("###body"));
     UI_Parent(body)
     {
-        UiTree_Sidebar(app, action);
-        UiShell_CenterWork(app, action);
-        UiInspector_Build(app, action);
+        UiTree_Sidebar(app, actions);
+        UiShell_CenterWork(app, actions);
+        UiInspector_Build(app, actions);
     }
 }
 
 function void
-UiShell_Confirm(ContadorApp *app, ContadorUiAction *action)
+UiShell_Confirm(ContadorApp *app, ContadorActionQueue *actions)
 {
-    // Ignore any action captured behind the modal this frame.
-    *action = {};
     UI_ModalResult result = UI_ConfirmDialog(
         UI_KeyFromCString("###confirm_modal"),
         Contador_TextView(app->confirm.title, app->confirm.title_len),
@@ -405,19 +404,17 @@ UiShell_Confirm(ContadorApp *app, ContadorUiAction *action)
         Contador_TextView(app->confirm.cancel_label, app->confirm.cancel_len));
     if(result == UI_ModalResult_Accept)
     {
-        action->kind = ContadorAction_ConfirmAccept;
+        Contador_ActionPush(actions, ContadorAction_ConfirmAccept);
     }
     else if(result == UI_ModalResult_Cancel)
     {
-        action->kind = ContadorAction_ConfirmCancel;
+        Contador_ActionPush(actions, ContadorAction_ConfirmCancel);
     }
 }
 
 function void
-UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
+UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions)
 {
-    *action = {};
-
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
     UI_SetNextPrefSize(Axis2_Y, UI_Pct(1.0f, 1.0f));
     UI_SetNextPad(0.0f);
@@ -430,11 +427,11 @@ UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
     {
         if(app->confirm.active)
         {
-            UiShell_Confirm(app, action);
+            UiShell_Confirm(app, actions);
         }
         else if((app->modal.kind != Modal_None))
         {
-            UiModal_Build(app, now_ms, action);
+            UiModal_Build(app, now_ms, actions);
         }
         else
         {
@@ -446,9 +443,9 @@ UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
             UI_Box *shell = UI_BoxMake(0, S("###app_shell"));
             UI_Parent(shell)
             {
-                UiShell_Topbar(app, action);
-                UiShell_Tabs(app, action);
-                UiShell_Body(app, action);
+                UiShell_Topbar(app, actions);
+                UiShell_Tabs(app, actions);
+                UiShell_Body(app, actions);
             }
         }
 
@@ -458,6 +455,6 @@ UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
 
     if(app->tree_menu.open && !app->confirm.active && app->modal.kind == Modal_None)
     {
-        UiTree_BuildContextMenu(app, action);
+        UiTree_BuildContextMenu(app, actions);
     }
 }

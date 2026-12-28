@@ -122,11 +122,17 @@ UiCanvas_Draw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, void *use
     Bloque *b = null;
     Croquis *croquis = Contador_SelectedCroquis(doc, &e, &b);
     if(!croquis) return;
-    UI_View2D view = doc->ui.view;
-    if(!view.ready || view.scale <= 0.0001f) return;
-
     F32 cw = (F32)MaxS32(1, croquis->crop.w);
     F32 ch = (F32)MaxS32(1, croquis->crop.h);
+    UI_View2D view = doc->ui.view;
+    if(!view.ready)
+    {
+        // Local fit for display during the frame the fit action is queued;
+        // the persisted view catches up before the next build.
+        UI_View2D_Fit(&view, rect, cw, ch, 56.0f);
+    }
+    if(view.scale <= 0.0001f) return;
+
     F32 dx = rect.p0.x + view.x;
     F32 dy = rect.p0.y + view.y;
     Rng2F32 page = Rng2F32_FromXYWH(dx, dy, cw * view.scale, ch * view.scale);
@@ -295,8 +301,9 @@ UiCanvas_MinimapDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, vo
 }
 
 function void
-UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Signal sig, ContadorUiAction *action)
+UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect, UI_Signal sig, ContadorActionQueue *actions)
 {
+    (void)app;
     if(!doc || !croquis) return;
     F32 rw = Rng2F32_Width(rect);
     F32 rh = Rng2F32_Height(rect);
@@ -306,10 +313,11 @@ UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect,
     DocUi *ui = &doc->ui;
     if(!ui->view.ready)
     {
-        UI_View2D_Fit(&ui->view, rect, (F32)MaxS32(1, croquis->crop.w),
-                      (F32)MaxS32(1, croquis->crop.h), 56.0f);
+        ContadorUiAction *fit = Contador_ActionPush(actions, ContadorAction_CanvasFitView);
+        fit->doc_id = doc->id;
+        fit->rect = rect;
+        return;
     }
-    if(!ui->view.ready) return;
     UI_View2D *view = &ui->view;
 
     if(in->focus_lost)
@@ -327,7 +335,11 @@ UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect,
         if(wheel > 12.0f) wheel = 12.0f;
         if(wheel < -12.0f) wheel = -12.0f;
         F32 factor = powf(1.15f, wheel);
-        UI_View2D_ZoomAt(view, rect, in->mouse, factor, 0.05f, 8.0f);
+        ContadorUiAction *zoom = Contador_ActionPush(actions, ContadorAction_CanvasZoomAt);
+        zoom->doc_id = doc->id;
+        zoom->rect = rect;
+        zoom->point = in->mouse;
+        zoom->value = factor;
     }
 
     // Panning an empty drag.
@@ -339,8 +351,14 @@ UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect,
             if(!ui->panning && (Abs(delta.x) > 3.0f || Abs(delta.y) > 3.0f)) ui->panning = true;
             if(ui->panning)
             {
-                view->x = ui->pan_start_view_x + delta.x;
-                view->y = ui->pan_start_view_y + delta.y;
+                Vec2F32 target = V2(ui->pan_start_view_x + delta.x, ui->pan_start_view_y + delta.y);
+                B8 moved = Abs(target.x - view->x) > 0.01f || Abs(target.y - view->y) > 0.01f;
+                if(moved)
+                {
+                    ContadorUiAction *pan = Contador_ActionPush(actions, ContadorAction_CanvasPanTo);
+                    pan->doc_id = doc->id;
+                    pan->point = target;
+                }
             }
         }
         if(!in->left_down || in->left_released)
@@ -359,14 +377,26 @@ UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect,
             if(in->left_down)
             {
                 Vec2F32 local = UiCanvas_ClampLocal(UI_View2D_ToLocal(rect, *view, in->mouse), croquis);
-                p->polygon[ui->drag_vertex_index] = local;
+                Vec2F32 prev_point = p->polygon[ui->drag_vertex_index];
+                B8 moved = Abs(local.x - prev_point.x) > 0.001f ||
+                           Abs(local.y - prev_point.y) > 0.001f;
+                if(moved)
+                {
+                    ContadorUiAction *move = Contador_ActionPush(actions, ContadorAction_CanvasMoveVertex);
+                    move->doc_id = doc->id;
+                    move->id = croquis->id;
+                    move->id2 = ui->drag_pieza_id;
+                    move->index = ui->drag_vertex_index;
+                    move->point = local;
+                }
             }
         }
         if(!in->left_down || in->left_released)
         {
             ui->vertex_dragging = false;
             ui->drag_pieza_id = 0;
-            Autosave_MarkDirty(&doc->save, app->now_ms);
+            ContadorUiAction *dirty = Contador_ActionPush(actions, ContadorAction_DocMarkDirty);
+            dirty->doc_id = doc->id;
         }
     }
 
@@ -400,25 +430,30 @@ UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect,
         {
             // The first click already added the final vertex; the second click
             // only closes the polygon (same as the web demo's dblclick path).
-            action->kind = ContadorAction_FinishPolygon;
+            Contador_ActionPush(actions, ContadorAction_FinishPolygon);
             return;
         }
 
-        Contador_DraftPush(doc, local);
         ui->drawing_pointer = local;
         ui->drawing_has_pointer = true;
-        if(ui->drawing.count >= 3)
+
+        B8 closes = false;
+        if(ui->drawing.count >= 2 && ui->drawing.points)
         {
             Vec2F32 first = ui->drawing.points[0];
             F32 dx = (local.x - first.x) * view->scale;
             F32 dy = (local.y - first.y) * view->scale;
-            if(dx * dx + dy * dy <= 100.0f)
-            {
-                ui->drawing.count -= 1;
-                action->kind = ContadorAction_FinishPolygon;
-                return;
-            }
+            closes = (dx * dx + dy * dy) <= 100.0f;
         }
+        if(closes)
+        {
+            Contador_ActionPush(actions, ContadorAction_FinishPolygon);
+            return;
+        }
+
+        ContadorUiAction *push = Contador_ActionPush(actions, ContadorAction_CanvasDraftPush);
+        push->doc_id = doc->id;
+        push->point = local;
         return;
     }
 
@@ -447,14 +482,20 @@ UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect,
         Pieza *p = &croquis->piezas[i - 1];
         if(Pieza_PointInPolygon(p, local))
         {
-            ui->sel_pieza = p->id;
+            ContadorUiAction *select = Contador_ActionPush(actions, ContadorAction_SelectPieza);
+            select->doc_id = doc->id;
+            select->id = croquis->id;
+            select->id2 = p->id;
             hit = true;
             break;
         }
     }
     if(!hit)
     {
-        ui->sel_pieza = 0;
+        ContadorUiAction *select = Contador_ActionPush(actions, ContadorAction_SelectPieza);
+        select->doc_id = doc->id;
+        select->id = croquis->id;
+        select->id2 = 0;
         ui->pan_pending = true;
         ui->panning = false;
         ui->pan_start_mouse = in->mouse;
@@ -464,7 +505,7 @@ UiCanvas_HandleInput(ContadorApp *app, Doc *doc, Croquis *croquis, Rng2F32 rect,
 }
 
 function void
-UiCanvas_BuildToolbar(ContadorApp *app, Doc *doc, Croquis *croquis, ContadorUiAction *action)
+UiCanvas_BuildToolbar(ContadorApp *app, Doc *doc, Croquis *croquis, ContadorActionQueue *actions)
 {
     (void)app;
     (void)croquis;
@@ -498,7 +539,7 @@ UiCanvas_BuildToolbar(ContadorApp *app, Doc *doc, Croquis *croquis, ContadorUiAc
                                               compact ? "V" : "Seleccionar (V)");
         if(UI_SigClicked(Ui_SmallButtonToggle(select_label, doc->ui.tool == Tool_Select, false)))
         {
-            action->kind = ContadorAction_SetTool;
+            ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_SetTool);
             action->id = (U64)Tool_Select;
         }
 
@@ -507,7 +548,7 @@ UiCanvas_BuildToolbar(ContadorApp *app, Doc *doc, Croquis *croquis, ContadorUiAc
                                                compact ? "P" : "Pieza (P)");
         if(UI_SigClicked(Ui_SmallButtonToggle(polygon_label, doc->ui.tool == Tool_Polygon, false)))
         {
-            action->kind = ContadorAction_SetTool;
+            ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_SetTool);
             action->id = (U64)Tool_Polygon;
         }
 
@@ -521,17 +562,17 @@ UiCanvas_BuildToolbar(ContadorApp *app, Doc *doc, Croquis *croquis, ContadorUiAc
         if(UI_SigClicked(Ui_SmallButtonGhost(String8_Format(g_ui.frame_arena, "%s##tool_fit",
                                                             compact ? "Ajustar" : "Ajustar (F)"), false)))
         {
-            action->kind = ContadorAction_FitView;
+            Contador_ActionPush(actions, ContadorAction_FitView);
         }
         UI_SetNextHoverText(S("Acercar (+)"));
         if(UI_SigClicked(Ui_SmallButtonGhost(S("+##tool_zoom_in"), false)))
         {
-            action->kind = ContadorAction_ZoomIn;
+            Contador_ActionPush(actions, ContadorAction_ZoomIn);
         }
         UI_SetNextHoverText(S("Alejar (-)"));
         if(UI_SigClicked(Ui_SmallButtonGhost(S("-##tool_zoom_out"), false)))
         {
-            action->kind = ContadorAction_ZoomOut;
+            Contador_ActionPush(actions, ContadorAction_ZoomOut);
         }
     }
 }
@@ -582,7 +623,7 @@ UiCanvas_BuildBadge(Doc *doc, Croquis *croquis)
 
 function void
 UiCanvas_BuildMinimap(ContadorApp *app, Doc *doc, Edificio *e, Croquis *croquis, U64 now_ms,
-                      ContadorUiAction *action)
+                      ContadorActionQueue *actions)
 {
     Planta *planta = e ? Edificio_FindPlanta(e, croquis->planta_id) : null;
     if(planta)
@@ -638,7 +679,8 @@ UiCanvas_BuildMinimap(ContadorApp *app, Doc *doc, Edificio *e, Croquis *croquis,
             if(UI_SigClicked(Ui_SmallButtonGhost(
                     collapsed ? S("+##minimap_toggle") : S("-##minimap_toggle"), false)))
             {
-                doc->ui.minimap_collapsed = !doc->ui.minimap_collapsed;
+                ContadorUiAction *toggle = Contador_ActionPush(actions, ContadorAction_ToggleMinimap);
+                toggle->doc_id = doc->id;
             }
         }
 
@@ -656,21 +698,21 @@ UiCanvas_BuildMinimap(ContadorApp *app, Doc *doc, Edificio *e, Croquis *croquis,
             UI_Signal body_sig = UI_SignalFromBox(body);
             if(UI_SigClicked(body_sig))
             {
-                action->kind = ContadorAction_OpenCueEditor;
+                Contador_ActionPush(actions, ContadorAction_OpenCueEditor);
             }
 
             UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
             UI_SetNextPrefSize(Axis2_Y, UI_SizeAuto());
             if(UI_SigClicked(Theme_ButtonNeutral(S("Ubicar en planta##minimap_ubicar"), false)))
             {
-                action->kind = ContadorAction_OpenCueEditor;
+                Contador_ActionPush(actions, ContadorAction_OpenCueEditor);
             }
         }
     }
 }
 
 function void
-UiCanvas_Build(ContadorApp *app, ContadorUiAction *action)
+UiCanvas_Build(ContadorApp *app, ContadorActionQueue *actions)
 {
     Doc *doc = Contador_ActiveDoc(app);
     if(!doc) return;
@@ -702,10 +744,10 @@ UiCanvas_Build(ContadorApp *app, ContadorUiAction *action)
 
         if(croquis)
         {
-            UiCanvas_HandleInput(app, doc, croquis, surface->rect, sig, action);
-            UiCanvas_BuildToolbar(app, doc, croquis, action);
+            UiCanvas_HandleInput(app, doc, croquis, surface->rect, sig, actions);
+            UiCanvas_BuildToolbar(app, doc, croquis, actions);
             UiCanvas_BuildBadge(doc, croquis);
-            UiCanvas_BuildMinimap(app, doc, e, croquis, app->now_ms, action);
+            UiCanvas_BuildMinimap(app, doc, e, croquis, app->now_ms, actions);
         }
     }
 }

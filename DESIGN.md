@@ -131,6 +131,10 @@ El framework debe poder ejecutarse y verificarse sin un humano delante:
 - Layout propio (column/row/overlay, tamaños pixel/texto/porcentaje/fill).
 - Texto con caché dinámica de glifos FreeType sobre una página R8 (tamaños `F32`,
   subpixel horizontal, fallback de caras y composición en lineal).
+- Contrato de mutación: entre `UI_Begin` y `UI_Draw` el estado autoritativo de la app es
+  solo lectura; las acciones se encolan y se aplican en una sola ventana al inicio del
+  frame siguiente. Dentro del core, foco/popup/scroll se registran como pedidos durante el
+  build y se confirman juntos en `UI_End`; `UI_Draw` no muta estado.
 
 ## 10. Errores y logging
 

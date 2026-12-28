@@ -776,6 +776,15 @@ struct UI_CacheEntry
 //
 
 #define UI_STACK_CAP 64
+#define UI_SCROLL_REQUEST_CAP 16
+
+typedef struct UI_ScrollRequest
+{
+    UI_Box *content;
+    Axis2 axis;
+    F32 target;
+    B8 apply_view;
+} UI_ScrollRequest;
 
 typedef struct UI_State
 {
@@ -812,7 +821,9 @@ typedef struct UI_State
     UI_Key hot_key;
     UI_Key next_hot_key;
     UI_Key active_key;
-    UI_Key focus_key;
+    UI_Key focus_key;        // committed focus for this frame
+    UI_Key next_focus_key;   // request recorded during build, committed in UI_End
+    B8 focus_requested;
     B8 accessibility_mode; // keyboard/accessibility focus mode (Tab/arrows)
     Vec2F32 drag_start;
     UI_Box *pointer_owner; // topmost painted box under the pointer (last frame)
@@ -827,12 +838,19 @@ typedef struct UI_State
     U32 tooltip_seq;         // manual tooltips built this frame (unique keys)
 
     //- popups / dropdowns
-    UI_Key open_popup_key;
+    UI_Key open_popup_key;   // committed popup for this frame
+    UI_Key next_open_popup_key; // request recorded during build, committed in UI_End
+    B8 popup_key_requested;
     B32 popup_open;          // snapshot of the previous frame's end
     B32 popup_hovered;       // mouse was over popup content this frame
     B32 popup_built;         // some popup was built this frame
     B32 suppress_input;      // swallow input until the mouse is released
     S32 popup_depth;
+
+    //- scrollbar/page-click requests collected during build, applied in
+    //  UI_ScrollUpdate alongside the wheel before layout
+    UI_ScrollRequest scroll_requests[UI_SCROLL_REQUEST_CAP];
+    U32 scroll_request_count;
 
     //- context menus (one submenu level)
     UI_Box *menu_panel;
@@ -870,16 +888,33 @@ global_var Arena g_ui_arena;
 global_var Arena g_ui_frame_arena;
 global_var U64 g_ui_generation = 0;
 
+// Focus changes made while building are requests: widgets in the rest of the
+// frame keep seeing the committed focus, and UI_End applies the request once.
 function void
 UI_FocusSet(UI_Key key)
 {
-    g_ui.focus_key = key;
+    g_ui.next_focus_key = key;
+    g_ui.focus_requested = true;
 }
 
 function void
 UI_FocusClear(void)
 {
-    g_ui.focus_key = UI_KeyZero();
+    UI_FocusSet(UI_KeyZero());
+}
+
+// Effective focus including a request made earlier in the same frame. Widgets
+// use this only for same-frame decisions; committed state remains focus_key.
+function UI_Key
+UI_FocusEffectiveKey(void)
+{
+    return g_ui.focus_requested ? g_ui.next_focus_key : g_ui.focus_key;
+}
+
+function B8
+UI_FocusEffectiveMatch(UI_Key key)
+{
+    return (B8)UI_KeyMatch(UI_FocusEffectiveKey(), key);
 }
 
 function Font *
@@ -1321,17 +1356,13 @@ UI_PointerCaptured(void)
     return g_ui.pointer_captured;
 }
 
-// Whether keyboard input belongs to the UI this frame: a text field has focus
-// or a widget already consumed key events. Apps should skip their own hotkeys
-// while this is true.
+// Whether keyboard input belongs to the UI at the start of a frame: committed
+// focus is on a text field. This deliberately depends only on committed state,
+// so calling it from builder code is not order-dependent; widgets that need to
+// avoid double-consuming an event check event_eaten directly.
 function B8
 UI_WantsKeyboard(void)
 {
-    if(g_ui.key_events_eaten > 0 || g_ui.accept_eaten)
-    {
-        return true;
-    }
-
     if(UI_KeyMatch(g_ui.focus_key, UI_KeyZero()))
     {
         return false;
@@ -2587,9 +2618,40 @@ UI_LayoutRoot(UI_Box *root)
 //
 
 function void
+UI_ScrollRequestPush(UI_Box *content, Axis2 axis, F32 target, B8 apply_view)
+{
+    UI_State *ui = &g_ui;
+    if(!content) return;
+    if(ui->scroll_request_count >= UI_SCROLL_REQUEST_CAP)
+    {
+        Assertion(false);
+        return;
+    }
+    UI_ScrollRequest *request = &ui->scroll_requests[ui->scroll_request_count++];
+    request->content = content;
+    request->axis = axis;
+    request->target = target;
+    request->apply_view = apply_view;
+}
+
+function void
 UI_ScrollUpdate(void)
 {
     UI_State *ui = &g_ui;
+
+    //- apply scrollbar/page-click requests collected during build first, so
+    //  they share this single mutation point with the wheel
+    for(U32 i = 0; i < ui->scroll_request_count; i += 1)
+    {
+        UI_ScrollRequest *request = &ui->scroll_requests[i];
+        if(!request->content) continue;
+        request->content->view_off_target.v[request->axis] = request->target;
+        if(request->apply_view)
+        {
+            request->content->view_off.v[request->axis] = request->target;
+        }
+    }
+    ui->scroll_request_count = 0;
 
     //- wheel goes to the topmost scrollable box under the pointer. Hover alone
     //  is not enough: a scrollable box with non-interactive content (e.g. a
@@ -2830,7 +2892,8 @@ UI_ScrollbarHandleInput(UI_Box *bar, UI_Signal sig)
             F32 view = content->computed_size[axis];
             F32 dir = (sig.mouse.v[axis] < g.thumb.p0.v[axis]) ? -1.0f : 1.0f;
             F32 target = content->view_off_target.v[axis] + dir * view * 0.9f;
-            content->view_off_target.v[axis] = Clamp(0.0f, target, g.max_off);
+            target = Clamp(0.0f, target, g.max_off);
+            UI_ScrollRequestPush(content, axis, target, false);
         }
     }
 
@@ -2841,8 +2904,7 @@ UI_ScrollbarHandleInput(UI_Box *bar, UI_Signal sig)
         {
             F32 delta = ui->input.mouse_delta.v[axis] * (g.max_off / scrollable);
             F32 target = Clamp(0.0f, content->view_off_target.v[axis] + delta, g.max_off);
-            content->view_off_target.v[axis] = target;
-            content->view_off.v[axis] = target; // direct thumb tracking while dragging
+            UI_ScrollRequestPush(content, axis, target, true);
         }
     }
 
@@ -2968,7 +3030,9 @@ UI_FocusUpdate(void)
 
     if(focusable_count == 0)
     {
-        UI_FocusClear();
+        ui->focus_key = UI_KeyZero();
+        ui->next_focus_key = UI_KeyZero();
+        ui->focus_requested = false;
         ui->accessibility_mode = false;
         return;
     }
@@ -2992,7 +3056,9 @@ UI_FocusUpdate(void)
         if(seen == next_index)
         {
             ui->accessibility_mode = true;
-            UI_FocusSet(box->key);
+            ui->focus_key = box->key;
+            ui->next_focus_key = box->key;
+            ui->focus_requested = false;
             break;
         }
         seen += 1;
@@ -3147,9 +3213,17 @@ UI_Begin(Font_Atlas *font_atlas, F32 default_font_size, Rng2F32 viewport, UI_Inp
     ui->key_events_eaten = 0;
     ui->accept_eaten = false;
 
+    ui->next_focus_key = ui->focus_key;
+    ui->focus_requested = false;
+    ui->next_open_popup_key = ui->open_popup_key;
+    ui->popup_key_requested = false;
+    ui->scroll_request_count = 0;
+
     if(input.focus_lost)
     {
-        UI_FocusClear();
+        ui->focus_key = UI_KeyZero();
+        ui->next_focus_key = UI_KeyZero();
+        ui->focus_requested = false;
         ui->accessibility_mode = false;
         ui->active_key = UI_KeyZero();
     }
@@ -3158,7 +3232,9 @@ UI_Begin(Font_Atlas *font_atlas, F32 default_font_size, Rng2F32 viewport, UI_Inp
     // clicked box re-focuses during build only if it has FocusOnClick.
     if(input.left_pressed)
     {
-        UI_FocusClear();
+        ui->focus_key = UI_KeyZero();
+        ui->next_focus_key = UI_KeyZero();
+        ui->focus_requested = false;
         ui->accessibility_mode = false;
     }
 
@@ -3256,6 +3332,8 @@ UI_HoverTextFlush(void)
     ui->tooltip_built = true;
 }
 
+function void UI_TextBoxScrollUpdate(UI_Box *box);
+
 function void
 UI_End(void)
 {
@@ -3273,6 +3351,17 @@ UI_End(void)
     UI_LayoutRoot(ui->popup_root);
     UI_LayoutRoot(ui->tooltip_root);
 
+    // Text-input scroll offsets are baked before draw so UI_Draw stays read-only.
+    for(U64 i = 0; i < ui->build_box_count; ++i)
+    {
+        UI_Box *box = ui->build_boxes[i];
+        B8 is_text_input = (box->flags & UI_BoxFlag_TextInput) != 0;
+        if(is_text_input && box->font)
+        {
+            UI_TextBoxScrollUpdate(box);
+        }
+    }
+
     ui->hot_key = ui->next_hot_key;
 
     if(ui->input.left_pressed && !UI_KeyMatch(ui->hot_key, UI_KeyZero()))
@@ -3284,6 +3373,20 @@ UI_End(void)
     if(ui->input.left_released)
     {
         ui->active_key = UI_KeyZero();
+    }
+
+    //- commit interaction requests recorded during build
+    if(ui->focus_requested)
+    {
+        ui->focus_key = ui->next_focus_key;
+        ui->focus_requested = false;
+    }
+    if(ui->popup_key_requested)
+    {
+        ui->open_popup_key = ui->next_open_popup_key;
+        ui->open_submenu_key = UI_KeyZero();
+        ui->next_submenu_key = UI_KeyZero();
+        ui->popup_key_requested = false;
     }
 
     //- popup lifetime: escape closes; a press outside closes and swallows the
@@ -3415,6 +3518,7 @@ UI_Root(void)
 
 function void UI_TextBoxDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, Font *font);
 function void UI_TextLabelDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Font *font);
+function void UI_TextBoxScrollUpdate(UI_Box *box);
 
 // draws an image inside rect using the fit/uv/slice from image. the caller
 // supplies the final tint (including opacity/hot effects). shared by box
@@ -4547,7 +4651,7 @@ UI_TextInput(UI_Key key, UI_TextEdit *edit, UI_BoxFlags extra_flags, UI_Size wid
                                     UI_BoxFlag_InternalDrawText |
                                     extra_flags,
                                     key);
-    box->string = String8Buffer_View(&edit->text);
+    box->string = String8_CloneZ(ui->frame_arena, String8Buffer_View(&edit->text));
 
     Font *font = box->font;
     UI_Signal sig = UI_SignalFromBox(box);
@@ -4606,7 +4710,7 @@ UI_TextInput(UI_Key key, UI_TextEdit *edit, UI_BoxFlags extra_flags, UI_Size wid
     {
         if(UI_TextEditProcess(edit, multiline))
         {
-            box->string = String8Buffer_View(&edit->text);
+            box->string = String8_CloneZ(ui->frame_arena, String8Buffer_View(&edit->text));
         }
 
         // Caret blink uses wall-clock time: 0.53 s on / 0.53 s off.
@@ -5948,6 +6052,53 @@ UI_Canvas(UI_Key key, UI_CanvasState *state, UI_CanvasOpt opt,
     return result;
 }
 
+// Computes the caret-following scroll offsets for a text input box. Runs in
+// UI_End after layout so UI_Draw never mutates box state.
+function void
+UI_TextBoxScrollUpdate(UI_Box *box)
+{
+    if(!box || !box->font) return;
+    String8 text = box->string;
+    Font *font = box->font;
+    F32 line_height = font->line_height;
+    UI_Insets inset = UI_ContentInset(box);
+    F32 text_width = Max(0.0f, Rng2F32_Width(box->rect) - inset.l - inset.r);
+    F32 text_height = Max(0.0f, Rng2F32_Height(box->rect) - inset.t - inset.b);
+
+    if(text_height < line_height) text_height = line_height;
+
+    B32 multiline = (box->flags & UI_BoxFlag_TextMultiline) != 0;
+
+    USize caret = (USize)box->text_caret;
+    if(caret > text.len) caret = text.len;
+
+    USize caret_line_start = String8_LineStart(text, caret);
+    String8 caret_line;
+    caret_line.data = text.data + caret_line_start;
+    caret_line.len = text.len - caret_line_start;
+
+    F32 caret_x = R_TextXFromIndex(font, 0.0f, caret_line, caret - caret_line_start);
+    F32 caret_y = (F32)UI_TextLineIndex(text, caret_line_start) * line_height;
+
+    if(caret_x + 2.0f > text_width) box->text_scroll_x = caret_x + 2.0f - text_width;
+    if(caret_x < box->text_scroll_x) box->text_scroll_x = caret_x;
+    if(caret_y + line_height > text_height + box->text_scroll_y) box->text_scroll_y = caret_y + line_height - text_height;
+    if(caret_y < box->text_scroll_y) box->text_scroll_y = caret_y;
+    if(box->text_scroll_x < 0.0f) box->text_scroll_x = 0.0f;
+    if(box->text_scroll_y < 0.0f) box->text_scroll_y = 0.0f;
+
+    if(multiline)
+    {
+        box->text_scroll_x = 0.0f;
+    }
+    else
+    {
+        F32 full_width = R_TextXFromIndex(font, 0.0f, text, text.len);
+        F32 max_scroll = Max(0.0f, full_width - text_width);
+        box->text_scroll_x = Clamp(0.0f, box->text_scroll_x, max_scroll);
+    }
+}
+
 // draws selection, text and caret for a UI_BoxFlag_TextInput box.
 function void
 UI_TextBoxDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, Font *font)
@@ -5955,10 +6106,6 @@ UI_TextBoxDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, Font *fo
     String8 text = box->string;
     F32 line_height = font->line_height;
     UI_Insets inset = UI_ContentInset(box);
-    F32 text_width = Max(0.0f, Rng2F32_Width(rect) - inset.l - inset.r);
-    F32 text_height = Max(0.0f, Rng2F32_Height(rect) - inset.t - inset.b);
-
-    if(text_height < line_height) text_height = line_height;
 
     B32 multiline = (box->flags & UI_BoxFlag_TextMultiline) != 0;
 
@@ -5979,27 +6126,6 @@ UI_TextBoxDraw(R_DrawList *dl, UI_Box *box, Rng2F32 rect, Rng2F32 clip, Font *fo
 
     F32 caret_x = R_TextXFromIndex(font, 0.0f, caret_line, caret - caret_line_start);
     F32 caret_y = (F32)UI_TextLineIndex(text, caret_line_start) * line_height;
-
-    //- keep the caret inside the visible area (mutating the box so the change
-    //  applies to this very frame's draw)
-    if(caret_x + 2.0f > text_width) box->text_scroll_x = caret_x + 2.0f - text_width;
-    if(caret_x < box->text_scroll_x) box->text_scroll_x = caret_x;
-    if(caret_y + line_height > text_height + box->text_scroll_y) box->text_scroll_y = caret_y + line_height - text_height;
-    if(caret_y < box->text_scroll_y) box->text_scroll_y = caret_y;
-    if(box->text_scroll_x < 0.0f) box->text_scroll_x = 0.0f;
-    if(box->text_scroll_y < 0.0f) box->text_scroll_y = 0.0f;
-
-    // don't keep a residual scroll when the text got shorter
-    if(multiline)
-    {
-        box->text_scroll_x = 0.0f;
-    }
-    else
-    {
-        F32 full_width = R_TextXFromIndex(font, 0.0f, text, text.len);
-        F32 max_scroll = Max(0.0f, full_width - text_width);
-        box->text_scroll_x = Clamp(0.0f, box->text_scroll_x, max_scroll);
-    }
 
     F32 origin_x = rect.p0.x + inset.l - Floor(box->text_scroll_x);
     F32 text_top = UI_TextBoxTop(box, rect, font, multiline, UI_TextLineCount(text));
@@ -6168,6 +6294,22 @@ UI_HoverTime(UI_Signal sig)
     return sig.box ? sig.box->hover_time : 0.0f;
 }
 
+// Popup open/close requests made while building are committed in UI_End so
+// every widget in a frame sees the same committed popup state.
+function void
+UI_PopupRequestOpen(UI_Key key)
+{
+    UI_State *ui = &g_ui;
+    ui->next_open_popup_key = key;
+    ui->popup_key_requested = true;
+}
+
+function void
+UI_PopupRequestClose(void)
+{
+    UI_PopupRequestOpen(UI_KeyZero());
+}
+
 // Builds a popup panel in the popup layer (painted above the main tree), at
 // anchor_position. Leaves the panel as the active parent.
 function UI_Box *
@@ -6219,12 +6361,20 @@ UI_DropdownToggle(UI_Signal trigger)
 
     if(UI_SigClicked(trigger))
     {
-        ui->open_popup_key = UI_KeyMatch(ui->open_popup_key, trigger.box->key)
-                                 ? UI_KeyZero()
-                                 : trigger.box->key;
+        B8 is_open = (B8)UI_KeyMatch(ui->open_popup_key, trigger.box->key);
+        if(is_open)
+        {
+            UI_PopupRequestClose();
+        }
+        else
+        {
+            UI_PopupRequestOpen(trigger.box->key);
+        }
     }
 
-    return UI_KeyMatch(ui->open_popup_key, trigger.box->key);
+    UI_Key effective_key = ui->popup_key_requested ? ui->next_open_popup_key
+                                                   : ui->open_popup_key;
+    return UI_KeyMatch(effective_key, trigger.box->key);
 }
 
 // Builds a floating box at the mouse, clamped to the viewport, in the tooltip

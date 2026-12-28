@@ -103,7 +103,7 @@ UiModal_EnsureDocTexture(ContadorApp *app, Doc *doc, U64 asset_id, U64 now_ms)
 //
 
 function void
-UiModal_BuildCrop(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
+UiModal_BuildCrop(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions)
 {
     (void)now_ms;
     CropModalState *crop = &app->modal.crop;
@@ -118,16 +118,16 @@ UiModal_BuildCrop(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
     UI_ModalResult result = UI_ImageCropModal(key, &crop->image, title, note, confirm_label, null);
     if(result == UI_ModalResult_Cancel)
     {
-        action->kind = ContadorAction_CropCancel;
+        Contador_ActionPush(actions, ContadorAction_CropCancel);
     }
     else if(result == UI_ModalResult_Accept)
     {
-        action->kind = ContadorAction_CropAccept;
+        Contador_ActionPush(actions, ContadorAction_CropAccept);
     }
 }
 
 function void
-UiModal_BuildCue(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
+UiModal_BuildCue(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions)
 {
     CueModalState *cue = &app->modal.cue;
     U32 doc_index = Contador_FindDocById(app, cue->doc_id);
@@ -240,7 +240,7 @@ UiModal_BuildCue(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
                 {
                     if(UI_SigClicked(Ui_SmallButtonDanger(S("Quitar ubicación##cue_clear"), false)))
                     {
-                        action->kind = ContadorAction_CueClearRequest;
+                        Contador_ActionPush(actions, ContadorAction_CueClearRequest);
                     }
                 }
                 UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
@@ -249,18 +249,18 @@ UiModal_BuildCue(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
                 UI_BoxMake(0, S("###cue_buttons_fill"));
                 if(UI_SigClicked(Theme_ButtonNeutral(S("Cancelar##cue_cancel"), false)))
                 {
-                    action->kind = ContadorAction_CueCancel;
+                    Contador_ActionPush(actions, ContadorAction_CueCancel);
                 }
                 if(UI_SigClicked(Theme_ButtonPrimary(S("Guardar ubicación##cue_accept"), false)))
                 {
-                    action->kind = ContadorAction_CueAccept;
+                    Contador_ActionPush(actions, ContadorAction_CueAccept);
                 }
             }
     UI_ModalEnd();
 }
 
 function void
-UiModal_BuildPlantaEditor(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
+UiModal_BuildPlantaEditor(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions)
 {
     PlantaEditorState *pe = &app->modal.planta;
     U32 doc_index = Contador_FindDocById(app, pe->doc_id);
@@ -320,7 +320,7 @@ UiModal_BuildPlantaEditor(ContadorApp *app, U64 now_ms, ContadorUiAction *action
             {
                 if(UI_SigClicked(Ui_SmallButtonDanger(S("Eliminar planta##planta_delete"), false)))
                 {
-                    action->kind = ContadorAction_PlantaEditorDelete;
+                    Contador_ActionPush(actions, ContadorAction_PlantaEditorDelete);
                 }
                 UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
                 UI_SetNextPrefSize(Axis2_Y, UI_Px(1.0f, 0.0f));
@@ -328,18 +328,18 @@ UiModal_BuildPlantaEditor(ContadorApp *app, U64 now_ms, ContadorUiAction *action
                 UI_BoxMake(0, S("###planta_buttons_fill"));
                 if(UI_SigClicked(Theme_ButtonNeutral(S("Cancelar##planta_cancel"), false)))
                 {
-                    action->kind = ContadorAction_PlantaEditorCancel;
+                    Contador_ActionPush(actions, ContadorAction_PlantaEditorCancel);
                 }
                 if(UI_SigClicked(Theme_ButtonPrimary(S("Guardar##planta_accept"), false)))
                 {
-                    action->kind = ContadorAction_PlantaEditorAccept;
+                    Contador_ActionPush(actions, ContadorAction_PlantaEditorAccept);
                 }
             }
     UI_ModalEnd();
 }
 
 function void
-UiModal_BuildPrompt(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
+UiModal_BuildPrompt(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions)
 {
     (void)now_ms;
     TextPromptState *prompt = &app->modal.prompt;
@@ -353,16 +353,16 @@ UiModal_BuildPrompt(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
         Contador_TextView(prompt->confirm_label, prompt->confirm_len));
     if(result == UI_ModalResult_Cancel)
     {
-        action->kind = ContadorAction_PromptCancel;
+        Contador_ActionPush(actions, ContadorAction_PromptCancel);
     }
     else if(result == UI_ModalResult_Accept)
     {
-        action->kind = ContadorAction_PromptAccept;
+        Contador_ActionPush(actions, ContadorAction_PromptAccept);
     }
 }
 
 function void
-UiModal_BuildGuide(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
+UiModal_BuildGuide(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions)
 {
     (void)app;
     (void)now_ms;
@@ -415,22 +415,22 @@ UiModal_BuildGuide(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
                 UI_BoxMake(0, S("###guide_buttons_fill"));
                 if(UI_SigClicked(Theme_ButtonPrimary(S("Cerrar##guide_close"), false)))
                 {
-                    action->kind = ContadorAction_GuideClose;
+                    Contador_ActionPush(actions, ContadorAction_GuideClose);
                 }
             }
     UI_ModalEnd();
 }
 
 function void
-UiModal_Build(ContadorApp *app, U64 now_ms, ContadorUiAction *action)
+UiModal_Build(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions)
 {
     switch(app->modal.kind)
     {
-        case Modal_Crop: UiModal_BuildCrop(app, now_ms, action); break;
-        case Modal_CueEditor: UiModal_BuildCue(app, now_ms, action); break;
-        case Modal_PlantaEditor: UiModal_BuildPlantaEditor(app, now_ms, action); break;
-        case Modal_TextPrompt: UiModal_BuildPrompt(app, now_ms, action); break;
-        case Modal_Guide: UiModal_BuildGuide(app, now_ms, action); break;
+        case Modal_Crop: UiModal_BuildCrop(app, now_ms, actions); break;
+        case Modal_CueEditor: UiModal_BuildCue(app, now_ms, actions); break;
+        case Modal_PlantaEditor: UiModal_BuildPlantaEditor(app, now_ms, actions); break;
+        case Modal_TextPrompt: UiModal_BuildPrompt(app, now_ms, actions); break;
+        case Modal_Guide: UiModal_BuildGuide(app, now_ms, actions); break;
         default: break;
     }
 }

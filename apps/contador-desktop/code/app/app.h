@@ -58,6 +58,11 @@ typedef struct DocUi
     B8 drawing_has_pointer;
 
     // Canvas gestures (kept in DocUi so switching tabs never shares them).
+    // Persistent fields (selection, expanded lists, view, tool, drawing
+    // polygon, minimap_collapsed) only change through queued actions at the
+    // start of a frame. These gesture fields plus drawing_pointer/has_pointer,
+    // last_canvas_click_* and canvas_rect are transient UI-local state that the
+    // canvas builder may touch directly.
     B8 pan_pending;
     B8 panning;
     Vec2F32 pan_start_mouse;
@@ -270,33 +275,6 @@ typedef struct InlineRenameState
     UI_TreeRename rename;
 } InlineRenameState;
 
-typedef struct ContadorApp
-{
-    Doc *docs;
-    U32 doc_count;
-    U32 doc_cap;
-    U32 active_doc;
-
-    U64 next_doc_id;
-    Arena persist_arena; // doc array + stable arena structs
-    Arena modal_arena;   // transient modal data (uploaded bytes, prompt edits)
-    Arena inline_arena;  // inline tree rename buffer
-    Arena inspector_arena; // inspector text edit buffers
-
-    UI_ToastQueue toasts;
-    UI_TabStripState tab_strip;
-    ConfirmModal confirm;
-    ModalState modal;
-    TreeContextMenu tree_menu;
-    InlineRenameState inline_rename;
-    InspectorEdits inspector;
-
-    U64 now_ms;
-} ContadorApp;
-
-global_var ContadorApp g_capp = {};
-
-// Forward declaration; implemented in ui_shell.h.
 typedef enum ContadorActionKind
 {
     ContadorAction_None,
@@ -341,6 +319,19 @@ typedef enum ContadorActionKind
     ContadorAction_SetCroquisPlanta,
     ContadorAction_OpenCueEditor,
     ContadorAction_OpenGuide,
+    ContadorAction_SelectPieza,
+    ContadorAction_SelectPlanta,
+    ContadorAction_TreeSetEdificioExpanded,
+    ContadorAction_TreeSetBloqueExpanded,
+    ContadorAction_OpenTreeMenu,
+    ContadorAction_ToggleMinimap,
+    ContadorAction_CanvasFitView,
+    ContadorAction_CanvasZoomAt,
+    ContadorAction_CanvasPanTo,
+    ContadorAction_CanvasDraftPush,
+    ContadorAction_CanvasMoveVertex,
+    ContadorAction_DocMarkDirty,
+    ContadorAction_SetPiezaField,
 
     // Modal actions.
     ContadorAction_CropAccept,
@@ -354,20 +345,109 @@ typedef enum ContadorActionKind
     ContadorAction_PromptAccept,
     ContadorAction_PromptCancel,
     ContadorAction_GuideClose,
+
+    // Inline rename lifecycle (queued by the post-build check, applied before
+    // the next frame's build).
+    ContadorAction_InlineRenameCommit,
+    ContadorAction_InlineRenameCancel,
 } ContadorActionKind;
+
+#define CONTADOR_ACTION_TEXT_CAP 256
 
 typedef struct ContadorUiAction
 {
     ContadorActionKind kind;
     U32 index;
     U32 index2;
+    U32 aux;
+    U64 doc_id;
     U64 id;
     U64 id2;
     U64 id3;
-    String8 text;
+    U64 id4;
+    Vec2F32 point;
+    Rng2F32 rect;
+    F32 value;
+    char text[CONTADOR_ACTION_TEXT_CAP];
+    U32 text_len;
 } ContadorUiAction;
 
-function void UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorUiAction *action);
+#define CONTADOR_ACTION_QUEUE_CAP 64
+
+// Actions emitted during a frame are queued and applied at the start of the
+// next frame, before any UI is built. This keeps the build -> layout -> draw
+// interval read-only with respect to authoritative app state.
+typedef struct ContadorActionQueue
+{
+    ContadorUiAction items[CONTADOR_ACTION_QUEUE_CAP];
+    U32 count;
+} ContadorActionQueue;
+
+function ContadorUiAction *
+Contador_ActionPush(ContadorActionQueue *queue, ContadorActionKind kind)
+{
+    if(!queue) return null;
+    if(queue->count >= CONTADOR_ACTION_QUEUE_CAP)
+    {
+        Assertion(false);
+        return &queue->items[CONTADOR_ACTION_QUEUE_CAP - 1];
+    }
+    ContadorUiAction *action = &queue->items[queue->count++];
+    *action = {};
+    action->kind = kind;
+    return action;
+}
+
+function ContadorUiAction *
+Contador_ActionPushFront(ContadorActionQueue *queue, ContadorActionKind kind)
+{
+    if(!queue) return null;
+    if(queue->count >= CONTADOR_ACTION_QUEUE_CAP)
+    {
+        Assertion(false);
+        return Contador_ActionPush(queue, kind);
+    }
+    if(queue->count > 0)
+    {
+        Platform_MemMove(&queue->items[1], &queue->items[0], queue->count * sizeof(ContadorUiAction));
+    }
+    queue->count += 1;
+    ContadorUiAction *action = &queue->items[0];
+    *action = {};
+    action->kind = kind;
+    return action;
+}
+
+typedef struct ContadorApp
+{
+    Doc *docs;
+    U32 doc_count;
+    U32 doc_cap;
+    U32 active_doc;
+
+    U64 next_doc_id;
+    Arena persist_arena; // doc array + stable arena structs
+    Arena modal_arena;   // transient modal data (uploaded bytes, prompt edits)
+    Arena inline_arena;  // inline tree rename buffer
+    Arena inspector_arena; // inspector text edit buffers
+
+    UI_ToastQueue toasts;
+    UI_TabStripState tab_strip;
+    ConfirmModal confirm;
+    ModalState modal;
+    TreeContextMenu tree_menu;
+    InlineRenameState inline_rename;
+    InspectorEdits inspector;
+
+    ContadorActionQueue pending_actions;
+
+    U64 now_ms;
+} ContadorApp;
+
+global_var ContadorApp g_capp = {};
+
+// Forward declaration; implemented in ui_shell.h.
+function void UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions);
 
 //
 // Small text / path / toast helpers
@@ -1547,7 +1627,7 @@ function void
 Contador_InlineRenameEnd(ContadorApp *app)
 {
     if(!app || !app->inline_rename.rename.active) return;
-    if(UI_KeyMatch(g_ui.focus_key, Contador_InlineRenameKey()))
+    if(UI_FocusEffectiveMatch(Contador_InlineRenameKey()))
     {
         UI_FocusClear();
     }
@@ -1708,13 +1788,14 @@ Contador_BeginInlineRename(ContadorApp *app, Doc *doc, TreeNodeKind kind, U64 ed
 }
 
 function void
-Contador_InlineRenameAfterBuild(ContadorApp *app, ContadorUiAction *action, U64 now_ms, B8 focus_lost)
+Contador_InlineRenameAfterBuild(ContadorApp *app, ContadorActionQueue *actions, U64 now_ms, B8 focus_lost)
 {
+    (void)now_ms;
     InlineRenameState *st = &app->inline_rename;
     if(!st->rename.active) return;
     if(!st->rename.built_this_frame)
     {
-        Contador_InlineRenameEnd(app);
+        Contador_ActionPushFront(actions, ContadorAction_InlineRenameCancel);
         return;
     }
 
@@ -1739,34 +1820,34 @@ Contador_InlineRenameAfterBuild(ContadorApp *app, ContadorUiAction *action, U64 
 
     if(esc_event)
     {
-        Contador_InlineRenameEnd(app);
+        Contador_ActionPushFront(actions, ContadorAction_InlineRenameCancel);
         return;
     }
     if(enter_event)
     {
-        if(!Contador_InlineRenameCommit(app, now_ms))
+        String8 name = Model_Trim(String8Buffer_View(&st->rename.edit.text));
+        if(name.len == 0)
         {
-            UI_FocusSet(Contador_InlineRenameKey());
-            st->rename.focus_pending = true;
-            *action = {};
-            Host_RequestFrame();
+            // The commit will be rejected next frame; swallow any action
+            // captured behind the rename field during this frame.
+            actions->count = 0;
         }
+        Contador_ActionPushFront(actions, ContadorAction_InlineRenameCommit);
         return;
     }
 
-    B8 focused_now = (B8)UI_KeyMatch(g_ui.focus_key, Contador_InlineRenameKey());
+    B8 focused_now = UI_FocusEffectiveMatch(Contador_InlineRenameKey());
     B8 clicked_outside = (g_ui.input.left_pressed || g_ui.input.right_pressed) &&
                          !st->rename.click_inside;
-    if(clicked_outside || !focused_now || focus_lost)
+    B8 should_end = clicked_outside || !focused_now || focus_lost;
+    if(should_end)
     {
-        if(Contador_InlineRenameCommit(app, now_ms))
+        String8 name = Model_Trim(String8Buffer_View(&st->rename.edit.text));
+        if(name.len == 0)
         {
-            return;
+            actions->count = 0;
         }
-        UI_FocusSet(Contador_InlineRenameKey());
-        st->rename.focus_pending = true;
-        *action = {};
-        if(app->tree_menu.open) Contador_TreeMenuDismiss(app);
+        Contador_ActionPushFront(actions, ContadorAction_InlineRenameCommit);
     }
 }
 
@@ -2814,6 +2895,151 @@ Contador_ApplyAction(ContadorApp *app, ContadorUiAction *action, U64 now_ms)
             Contador_OpenPlantaEditor(app, action->id, now_ms);
         } break;
 
+        case ContadorAction_SelectPieza:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Doc *d = &app->docs[doc_index];
+            U64 pieza_id = action->id2;
+            if(pieza_id != 0)
+            {
+                Edificio *e = null;
+                Bloque *b = null;
+                Croquis *c = null;
+                Pieza *p = null;
+                if(!Contador_FindPiezaRef(d, action->id, pieza_id, &e, &b, &c, &p)) break;
+            }
+            d->ui.sel_pieza = pieza_id;
+        } break;
+
+        case ContadorAction_SelectPlanta:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Doc *d = &app->docs[doc_index];
+            d->ui.sel_planta = action->id;
+            d->ui.tree_sel_kind = TreeNode_Planta;
+        } break;
+
+        case ContadorAction_TreeSetEdificioExpanded:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Contador_TreeSetEdificioExpanded(&app->docs[doc_index], action->id, action->aux != 0);
+        } break;
+
+        case ContadorAction_TreeSetBloqueExpanded:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Contador_TreeSetBloqueExpanded(&app->docs[doc_index], action->id, action->aux != 0);
+        } break;
+
+        case ContadorAction_OpenTreeMenu:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Doc *d = &app->docs[doc_index];
+            app->tree_menu.open = true;
+            app->tree_menu.doc_id = d->id;
+            app->tree_menu.kind = (TreeNodeKind)action->aux;
+            app->tree_menu.edificio_id = action->id;
+            app->tree_menu.bloque_id = action->id2;
+            app->tree_menu.croquis_id = action->id3;
+            app->tree_menu.planta_id = action->id4;
+            UI_MenuOpen(Contador_TreeMenuKey(), action->point);
+        } break;
+
+        case ContadorAction_ToggleMinimap:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Doc *d = &app->docs[doc_index];
+            d->ui.minimap_collapsed = !d->ui.minimap_collapsed;
+        } break;
+
+        case ContadorAction_CanvasFitView:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Doc *d = &app->docs[doc_index];
+            Edificio *e = null;
+            Bloque *b = null;
+            Croquis *c = Contador_SelectedCroquis(d, &e, &b);
+            if(!c) break;
+            UI_View2D_Fit(&d->ui.view, action->rect, (F32)MaxS32(1, c->crop.w),
+                          (F32)MaxS32(1, c->crop.h), 56.0f);
+        } break;
+
+        case ContadorAction_CanvasZoomAt:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Doc *d = &app->docs[doc_index];
+            UI_View2D_ZoomAt(&d->ui.view, action->rect, action->point, action->value, 0.05f, 8.0f);
+        } break;
+
+        case ContadorAction_CanvasPanTo:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Doc *d = &app->docs[doc_index];
+            d->ui.view.x = action->point.x;
+            d->ui.view.y = action->point.y;
+        } break;
+
+        case ContadorAction_CanvasDraftPush:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Contador_DraftPush(&app->docs[doc_index], action->point);
+        } break;
+
+        case ContadorAction_CanvasMoveVertex:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Doc *d = &app->docs[doc_index];
+            Edificio *e = null;
+            Bloque *b = null;
+            Croquis *c = null;
+            Pieza *p = null;
+            if(!Contador_FindPiezaRef(d, action->id, action->id2, &e, &b, &c, &p)) break;
+            if(!p->polygon || action->index >= p->polygon_count) break;
+            p->polygon[action->index] = action->point;
+        } break;
+
+        case ContadorAction_DocMarkDirty:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Autosave_MarkDirty(&app->docs[doc_index].save, now_ms);
+        } break;
+
+        case ContadorAction_SetPiezaField:
+        {
+            U32 doc_index = Contador_FindDocById(app, action->doc_id);
+            if(doc_index == CONTADOR_NO_DOC) break;
+            Doc *d = &app->docs[doc_index];
+            Edificio *e = null;
+            Bloque *b = null;
+            Croquis *c = null;
+            Pieza *p = null;
+            if(!Contador_FindPiezaRef(d, action->id, action->id2, &e, &b, &c, &p)) break;
+            String8 text = { (U8 *)action->text, action->text_len };
+            switch((InspectorField)action->aux)
+            {
+                case InspField_Clave: ModelStr256_Set(&p->clave, text, null); break;
+                case InspField_Eje: ModelStr256_Set(&p->eje, text, null); break;
+                case InspField_Area: ModelStr256_Set(&p->area, text, null); break;
+                case InspField_Referencia: ModelStr256_Set(&p->referencia, text, null); break;
+                case InspField_Estimacion: ModelStr256_Set(&p->num_estimacion, text, null); break;
+                case InspField_Generador: ModelStr256_Set(&p->num_generador, text, null); break;
+                default: break;
+            }
+            Autosave_MarkDirty(&d->save, now_ms);
+        } break;
+
         case ContadorAction_SetTool:
         {
             if(!doc) break;
@@ -2832,7 +3058,21 @@ Contador_ApplyAction(ContadorApp *app, ContadorUiAction *action, U64 now_ms)
 
         case ContadorAction_FitView:
         {
-            if(doc) doc->ui.view.ready = false;
+            if(!doc) break;
+            Edificio *e = null;
+            Bloque *b = null;
+            Croquis *c = Contador_SelectedCroquis(doc, &e, &b);
+            B8 rect_valid = Rng2F32_Width(doc->ui.canvas_rect) > 1.0f &&
+                            Rng2F32_Height(doc->ui.canvas_rect) > 1.0f;
+            if(c && rect_valid)
+            {
+                UI_View2D_Fit(&doc->ui.view, doc->ui.canvas_rect, (F32)MaxS32(1, c->crop.w),
+                              (F32)MaxS32(1, c->crop.h), 56.0f);
+            }
+            else
+            {
+                doc->ui.view.ready = false;
+            }
         } break;
 
         case ContadorAction_ZoomIn:
@@ -2997,6 +3237,23 @@ Contador_ApplyAction(ContadorApp *app, ContadorUiAction *action, U64 now_ms)
             app->confirm.active = false;
         } break;
 
+        case ContadorAction_InlineRenameCommit:
+        {
+            if(app->inline_rename.rename.active)
+            {
+                if(!Contador_InlineRenameCommit(app, now_ms))
+                {
+                    UI_FocusSet(Contador_InlineRenameKey());
+                    app->inline_rename.rename.focus_pending = true;
+                }
+            }
+        } break;
+
+        case ContadorAction_InlineRenameCancel:
+        {
+            Contador_InlineRenameCancel(app);
+        } break;
+
         case ContadorAction_ShowRepetidas:
         {
             Contador_ToastF(app, UI_Toast_Info, now_ms, "Las piezas repetidas se implementan en el hito 9.");
@@ -3009,10 +3266,33 @@ Contador_ApplyAction(ContadorApp *app, ContadorUiAction *action, U64 now_ms)
 
         default: break;
     }
+}
 
-    // The action mutated state after the shell was built for this frame; draw
-    // the result on the next one even if no new input arrives.
-    Host_RequestFrame();
+// Applies all actions queued during the previous frame, then clears the queue.
+// Runs at the start of Contador_Build, before this frame's UI is constructed,
+// so queued actions never mutate state while a frame's boxes are built/drawn.
+function void
+Contador_ApplyPendingActions(ContadorApp *app, U64 now_ms)
+{
+    ContadorActionQueue *queue = &app->pending_actions;
+    U32 count = queue->count;
+    if(count == 0) return;
+
+    ContadorUiAction actions[CONTADOR_ACTION_QUEUE_CAP];
+    Platform_MemCopy(actions, queue->items, count * sizeof(ContadorUiAction));
+    queue->count = 0;
+
+    for(U32 i = 0; i < count; i += 1)
+    {
+        ContadorUiAction *action = &actions[i];
+        B8 confirm_action = action->kind == ContadorAction_ConfirmAccept ||
+                            action->kind == ContadorAction_ConfirmCancel;
+        if(app->confirm.active && !confirm_action)
+        {
+            continue;
+        }
+        Contador_ApplyAction(app, action, now_ms);
+    }
 }
 
 //
@@ -3196,6 +3476,7 @@ Contador_Build(U64 now_ms, B8 focus_lost)
 {
     ContadorApp *app = &g_capp;
     app->now_ms = now_ms;
+    Contador_ApplyPendingActions(app, now_ms);
     UI_ToastQueue_Prune(&app->toasts, now_ms);
 
     if(app->tree_menu.open)
@@ -3258,38 +3539,33 @@ Contador_Build(U64 now_ms, B8 focus_lost)
         }
     }
 
-    ContadorUiAction action = {};
-    UI_ShellBuild(app, now_ms, &action);
-    Contador_InlineRenameAfterBuild(app, &action, now_ms, focus_lost);
+    ContadorActionQueue *actions = &app->pending_actions;
+    UI_ShellBuild(app, now_ms, actions);
+    Contador_InlineRenameAfterBuild(app, actions, now_ms, focus_lost);
 
-    if(action.kind == ContadorAction_None && enter_pressed && !g_ui.accept_eaten)
+    if(actions->count == 0 && enter_pressed && !g_ui.accept_eaten)
     {
         if(app->confirm.active)
         {
-            action.kind = ContadorAction_ConfirmAccept;
+            Contador_ActionPush(actions, ContadorAction_ConfirmAccept);
         }
         else
         {
             switch(app->modal.kind)
             {
-                case Modal_TextPrompt: action.kind = ContadorAction_PromptAccept; break;
-                case Modal_Crop: action.kind = ContadorAction_CropAccept; break;
-                case Modal_CueEditor: action.kind = ContadorAction_CueAccept; break;
-                case Modal_PlantaEditor: action.kind = ContadorAction_PlantaEditorAccept; break;
-                case Modal_Guide: action.kind = ContadorAction_GuideClose; break;
+                case Modal_TextPrompt: Contador_ActionPush(actions, ContadorAction_PromptAccept); break;
+                case Modal_Crop: Contador_ActionPush(actions, ContadorAction_CropAccept); break;
+                case Modal_CueEditor: Contador_ActionPush(actions, ContadorAction_CueAccept); break;
+                case Modal_PlantaEditor: Contador_ActionPush(actions, ContadorAction_PlantaEditorAccept); break;
+                case Modal_Guide: Contador_ActionPush(actions, ContadorAction_GuideClose); break;
                 default: break;
             }
         }
     }
 
-    if(action.kind == ContadorAction_None) return;
-    if(!app->confirm.active)
+    if(actions->count > 0)
     {
-        Contador_ApplyAction(app, &action, now_ms);
-    }
-    else if(action.kind == ContadorAction_ConfirmAccept || action.kind == ContadorAction_ConfirmCancel)
-    {
-        Contador_ApplyAction(app, &action, now_ms);
+        Host_RequestFrame();
     }
 }
 
