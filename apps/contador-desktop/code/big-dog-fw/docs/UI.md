@@ -59,6 +59,31 @@ antes de construir UI. Así el frame actual (build → layout → draw) siempre 
 coherente, y el frame siguiente dibuja el resultado cuando `Host_RequestFrame()` despierta
 el loop.
 
+### Nota sobre state tearing
+
+**Definición informal:** es lo que pasa cuando un frame se dibuja con una mezcla de estado
+viejo y nuevo porque el estado de la app se muta mientras se construye o dibuja la UI. Si
+un mismo dato aparece en dos widgets, uno puede mostrar el valor anterior y el otro el
+nuevo dentro del mismo frame (por ejemplo, el topbar todavía dice "Guardado" mientras el
+inspector ya muestra el texto recién editado). La regla es simple: entre el build y el
+draw el estado autoritativo es de solo lectura; las mutaciones van en una ventana aparte.
+
+Hay dos approaches clásicos para mitigarlo:
+
+1. **Doble corrida (double run):** construir la UI juntando las acciones/intenciones sin
+   dibujar, aplicar las mutaciones y volver a construir (o al menos rehacer layout y
+   draw) en el mismo frame con el estado ya actualizado. No hay latencia de un frame, pero
+   se paga build/layout duplicado en los frames con acciones y el builder debe ser
+   idempotente y sin efectos laterales. Es la idea de "run the app logic twice" de Raph
+   Levien; conviene cuando la latencia de un frame importa mucho.
+2. **Un frame de retraso (1 frame delay):** el frame N construye y dibuja con el estado
+   confirmado al inicio; los widgets solo encolan acciones. Al inicio del frame N+1,
+   antes de construir UI, se aplican todas juntas y se pide otro frame con
+   `Host_RequestFrame()`. Cada frame es coherente por separado; el costo es ~1 frame de
+   latencia (~16 ms a 60 Hz). Es el approach que usamos hoy (`ContadorActionQueue` +
+   `Contador_ApplyPendingActions`), complementado con los pedidos de foco/popup/scroll
+   del core que se confirman en `UI_End` para no mutar estado compartido a mitad del build.
+
 ### `UI_Begin`
 
 - Inicializa el estado si hace falta (`UI_Init` una sola vez).
