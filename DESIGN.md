@@ -70,7 +70,8 @@ zero-inicializado (`Struct s = {};`) es el estado default válido.
 
 ## 4. Build
 
-- `build.bat` compila el TU único con MSVC (`/std:c++17 /W4 /utf-8 /EHsc`).
+- `build.bat` compila el TU único con MSVC (`/std:c++17 /W4 /utf-8 /EHsc`); FreeType
+  va como TU C aparte en la misma invocación (`/MP`).
 - **Timing de build**: activado por defecto; se desactiva con `/silent` o `/no-time`.
   Ejemplos: `build.bat`, `build.bat run`, `build.bat /no-time`, `build.bat run /silent`.
 - **Tests de base**: `test.bat` compila `tests/base_test.cpp` (consola, sin D3D) y
