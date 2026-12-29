@@ -17,8 +17,8 @@
 #endif
 
 #include "base.h"
-#include "platform.h"
 #include "telemetry.h"
+#include "platform.h"
 
 // FreeType, single-object implementation inside this translation unit.
 #include "deps/freetype/ft_impl.h"
