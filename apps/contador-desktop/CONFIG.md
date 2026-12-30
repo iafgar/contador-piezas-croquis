@@ -18,7 +18,8 @@ app usa defaults, registra un warning y no lo sobrescribe en esa sesión.
 
 - `theme`: `"light"`, `"dark"` o `"auto"` (sigue el tema claro/oscuro de
   Windows; en el archivo se guarda `"auto"`, no el valor resuelto). Default:
-  `"light"`.
+  `"light"`. También se puede cambiar desde `Ver > Tema` en la barra de menús;
+  la app aplica el tema y guarda `config.json`.
 - `autosave.enabled`: default `true`. Con `false` no se escribe nada
   automáticamente (ni timer, ni cambio de pestaña, ni pérdida de foco, ni
   cierre); `Guardar`/`Ctrl+S` sigue funcionando y cerrar con cambios sin

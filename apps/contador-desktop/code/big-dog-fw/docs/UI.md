@@ -557,6 +557,22 @@ al `frame_arena` en cada build, por lo que `UI_Draw` no depende del buffer de ed
   menú); `UI_MenuSeparator()`; `UI_MenuSubmenuBegin(label)` / `UI_MenuSubmenuEnd()`
   (un nivel de submenú); `UI_MenuRightLabel(text)` pinta atajos/flechas a la derecha.
 
+### Menu bar
+
+- `UI_MenuBarItem(key, label, enabled, &anchor)` construye un trigger plano de
+  barra de menús. Click abre/cierra su dropdown; con un dropdown de menu bar
+  abierto, hover/click sobre otro trigger cambia el menú abierto (estilo
+  Windows). `anchor` recibe la posición debajo del trigger.
+- `UI_MenuBeginAt(key, anchor)` es como `UI_MenuBegin(key)` pero contempla el
+  popup pedido en el mismo frame (para abrir en el frame del click/hover),
+  posiciona el panel en `anchor` y usa una key de panel separada de la key del
+  trigger. Se usa con `UI_MenuItem`/`UI_MenuSeparator`/submenús como cualquier
+  menú contextual.
+- Los triggers se construyen en la barra; los dropdowns se construyen **después**
+  del árbol principal (igual que `UiTree_BuildContextMenu`), porque el
+  `UI_PointerOwnerResolve` del frame siguiente usa el orden de build como orden
+  de pintado y los popups deben quedar por encima de tabs/contenido.
+
 ### Tabla / data grid
 
 - `UI_Table` describe columnas (`UI_TableColumn { label, width, sortable }`, máx.

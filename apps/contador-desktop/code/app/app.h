@@ -286,6 +286,8 @@ typedef enum ContadorActionKind
     ContadorAction_MoveTab,
     ContadorAction_Save,
     ContadorAction_Export,
+    ContadorAction_Quit,
+    ContadorAction_SetTheme,
     ContadorAction_AddEdificio,
     ContadorAction_SelectEdificio,
     ContadorAction_ConfirmAccept,
@@ -2788,6 +2790,21 @@ Contador_ApplyAction(ContadorApp *app, ContadorUiAction *action, U64 now_ms)
             Contador_ExportActive(app, now_ms);
         } break;
 
+        case ContadorAction_Quit:
+        {
+            if(Contador_OnCloseRequest()) Host_RequestQuit();
+        } break;
+
+        case ContadorAction_SetTheme:
+        {
+            app->settings.theme = (AppThemePreference)action->aux;
+            ErrorStatus save_err = {};
+            if(!Settings_Save(&app->settings, &save_err))
+            {
+                Contador_ToastError(app, "No se pudo guardar config.json", &save_err, now_ms);
+            }
+        } break;
+
         case ContadorAction_AddEdificio:
         {
             Contador_PromptAddEdificio(app, now_ms);
@@ -3377,6 +3394,11 @@ Contador_HandleHotkeys(ContadorApp *app, ContadorUiAction *action)
                 action->kind = ContadorAction_Save;
                 return;
             }
+            if(ev->key == 'N')
+            {
+                action->kind = ContadorAction_NewDoc;
+                return;
+            }
             if(ev->key == 'O')
             {
                 action->kind = ContadorAction_OpenDialog;
@@ -3534,13 +3556,14 @@ Contador_Build(U64 now_ms, B8 focus_lost)
     ContadorApp *app = &g_capp;
     app->now_ms = now_ms;
 
+    Contador_ApplyPendingActions(app, now_ms);
+
     ThemeMode resolved_theme = Contador_ResolveThemePreference(app->settings.theme);
     if(g_theme_mode != resolved_theme)
     {
         Theme_SetMode(resolved_theme);
     }
 
-    Contador_ApplyPendingActions(app, now_ms);
     UI_ToastQueue_Prune(&app->toasts, now_ms);
 
     if(app->tree_menu.open)

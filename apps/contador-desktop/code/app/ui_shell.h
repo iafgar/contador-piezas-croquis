@@ -60,113 +60,188 @@ UiShell_Breadcrumb(Arena *arena, Doc *doc)
 }
 
 function void
-UiShell_Topbar(ContadorApp *app, ContadorActionQueue *actions)
+UiShell_MenuBar(ContadorApp *app, Vec2F32 *out_anchors)
 {
     Doc *doc = Contador_ActiveDoc(app);
 
     UI_SetNextPrefSize(Axis2_X, UI_Pct(1.0f, 1.0f));
-    UI_SetNextPrefSize(Axis2_Y, UI_Px(58.0f, 1.0f));
-    UI_SetNextPadding(UI_InsetsMake(14.0f, 0.0f, 14.0f, 0.0f));
+    UI_SetNextPrefSize(Axis2_Y, UI_Px(28.0f, 1.0f));
+    UI_SetNextPadding(UI_InsetsMake(6.0f, 0.0f, 6.0f, 0.0f));
     UI_SetNextLayoutKind(UI_Layout_Row);
     UI_SetNextAlign(Axis2_Y, UI_Align_Center);
-    UI_SetNextGap(10.0f);
+    UI_SetNextGap(2.0f);
     UI_SetNextBg(Theme_Panel);
     UI_SetNextBorderColor(Theme_Line);
+    UI_SetNextBorders(UI_InsetsMake(0.0f, 0.0f, 0.0f, 1.0f));
 
     UI_Box *bar = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
                              S("###topbar"));
     UI_Parent(bar)
     {
-        UI_TextSize(17.0f)
-        {
-            UI_TextColor(Theme_Text)
-            {
-                UI_Text(S("Piezas###brand_title"));
-            }
-        }
+        UI_Key file_key = UI_KeyFromCString("###menu_file");
+        UI_Key view_key = UI_KeyFromCString("###menu_view");
+        UI_Key help_key = UI_KeyFromCString("###menu_help");
 
-        F32 viewport_w = Rng2F32_Width(g_ui.viewport);
-        if(viewport_w > 1220.0f)
-        {
-            UI_TextSize(13.0f)
-            {
-                UI_TextColor(Theme_Muted)
-                {
-                    UI_Text(S("/ control de prefabricados###brand_sub"));
-                }
-            }
-        }
+        UI_MenuBarItem(file_key, S("Archivo"), true, &out_anchors[0]);
+        UI_MenuBarItem(view_key, S("Ver"), true, &out_anchors[1]);
+        UI_MenuBarItem(help_key, S("Ayuda"), true, &out_anchors[2]);
 
-        // Breadcrumbs (Edificio / Bloque / Croquis).
-        UI_TextSize(13.0f)
-        {
-            UI_TextColor(Theme_Muted)
-            {
-                String8 crumbs = UiShell_Breadcrumb(g_ui.frame_arena, doc);
-                UI_Text(String8_Format(g_ui.frame_arena, "%.*s###breadcrumbs",
-                                       (int)crumbs.len, (char *)crumbs.data));
-            }
-        }
-
-        // Push actions to the right.
+        // Push save status to the right.
         UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
         UI_SetNextPrefSize(Axis2_Y, UI_Px(1.0f, 0.0f));
         UI_SetNextPad(0.0f);
-        UI_BoxMake(0, S("###topbar_fill"));
+        UI_BoxMake(0, S("###menubar_fill"));
 
-        UI_SetNextHoverText(S("Agrupa piezas por clave o referencia (hito 9)."));
-        if(UI_SigClicked(Theme_ButtonGhost(S("Repetidas##top_rep"), false)))
+        UI_SetNextLayoutKind(UI_Layout_Row);
+        UI_SetNextAlign(Axis2_Y, UI_Align_Center);
+        UI_SetNextGap(6.0f);
+        UI_SetNextPad(0.0f);
+        UI_Box *status = UI_BoxMake(0, S("###menubar_status"));
+        UI_Parent(status)
         {
-            Contador_ActionPush(actions, ContadorAction_ShowRepetidas);
+            if(doc)
+            {
+                Vec4F32 state_color = UiShell_SaveColor(doc->save.state);
+                String8 state_text = UiShell_SaveText(doc->save.state);
+
+                UI_SetNextPrefSize(Axis2_X, UI_Px(7.0f, 0.0f));
+                UI_SetNextPrefSize(Axis2_Y, UI_Px(7.0f, 0.0f));
+                UI_SetNextPad(0.0f);
+                UI_SetNextBg(state_color);
+                UI_SetNextCornerRadius(3.5f);
+                if(doc->save.state == DocSaveState_Error)
+                {
+                    String8 detail = ErrorStatus_Message(&doc->save.save_error);
+                    UI_SetNextHoverText(detail);
+                }
+                UI_BoxMake(UI_BoxFlag_DrawBackground, S("###save_dot"));
+
+                UI_TextSize(12.0f)
+                {
+                    UI_TextColor(state_color)
+                    {
+                        UI_Text(String8_Format(g_ui.frame_arena, "%.*s###save_state",
+                                               (int)state_text.len, (char *)state_text.data));
+                    }
+                }
+            }
+            else
+            {
+                UI_TextSize(12.0f)
+                {
+                    UI_TextColor(Theme_Muted)
+                    {
+                        UI_Text(S("Sin documento###save_state"));
+                    }
+                }
+            }
         }
 
-        UI_SetNextHoverText(S("Guardar y compactar (Ctrl+S)"));
-        if(UI_SigClicked(Theme_ButtonPrimary(S("Guardar##top_save"), doc == null)))
+    }
+}
+
+// Popups are built after the main tree (like the tree context menu) so the
+// pointer-owner occlusion pass (previous-frame paint order) sees them above
+// tabs/content instead of underneath boxes built later in the frame.
+function void
+UiShell_MenuBarDropdowns(ContadorApp *app, ContadorActionQueue *actions, const Vec2F32 *anchors)
+{
+    Doc *doc = Contador_ActiveDoc(app);
+    UI_Key file_key = UI_KeyFromCString("###menu_file");
+    UI_Key view_key = UI_KeyFromCString("###menu_view");
+    UI_Key help_key = UI_KeyFromCString("###menu_help");
+
+    if(UI_MenuBeginAt(file_key, anchors[0]))
+    {
+        B8 chosen = false;
+        if(UI_MenuItem(S("Nuevo"), true, S("Ctrl+N")))
+        {
+            Contador_ActionPush(actions, ContadorAction_NewDoc);
+            chosen = true;
+        }
+        if(UI_MenuItem(S("Abrir..."), true, S("Ctrl+O")))
+        {
+            Contador_ActionPush(actions, ContadorAction_OpenDialog);
+            chosen = true;
+        }
+        UI_MenuSeparator();
+        if(UI_MenuItem(S("Guardar"), doc != null, S("Ctrl+S")))
         {
             Contador_ActionPush(actions, ContadorAction_Save);
+            chosen = true;
         }
-
-        UI_SetNextHoverText(S("Exportar una copia CBOR limpia"));
-        if(UI_SigClicked(Theme_ButtonNeutral(S("Exportar##top_export"), doc == null)))
+        if(UI_MenuItem(S("Exportar..."), doc != null, S("")))
         {
             Contador_ActionPush(actions, ContadorAction_Export);
+            chosen = true;
         }
-
-        if(doc)
+        if(UI_MenuItem(S("Cerrar pestaña"), doc != null, S("Ctrl+W")))
         {
-            Vec4F32 state_color = UiShell_SaveColor(doc->save.state);
-            String8 state_text = UiShell_SaveText(doc->save.state);
-
-            UI_SetNextPrefSize(Axis2_X, UI_Px(8.0f, 0.0f));
-            UI_SetNextPrefSize(Axis2_Y, UI_Px(8.0f, 0.0f));
-            UI_SetNextPad(0.0f);
-            UI_SetNextBg(state_color);
-            UI_BoxMake(UI_BoxFlag_DrawBackground, S("###save_dot"));
-
-            if(doc->save.state == DocSaveState_Error)
-            {
-                String8 detail = ErrorStatus_Message(&doc->save.save_error);
-                UI_SetNextHoverText(detail);
-            }
-            UI_TextSize(13.0f)
-            {
-                UI_TextColor(state_color)
-                {
-                    UI_Text(String8_Format(g_ui.frame_arena, "%.*s###save_state",
-                                           (int)state_text.len, (char *)state_text.data));
-                }
-            }
+            ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_CloseDoc);
+            action->index = app->active_doc;
+            chosen = true;
         }
-        else
+        UI_MenuSeparator();
+        if(UI_MenuItem(S("Salir"), true, S("")))
         {
-            UI_TextSize(13.0f)
+            Contador_ActionPush(actions, ContadorAction_Quit);
+            chosen = true;
+        }
+        UI_MenuEnd();
+        if(chosen) UI_PopupRequestClose();
+    }
+
+    if(UI_MenuBeginAt(view_key, anchors[1]))
+    {
+        B8 chosen = false;
+        if(UI_MenuItem(S("Repetidas"), true, S("")))
+        {
+            Contador_ActionPush(actions, ContadorAction_ShowRepetidas);
+            chosen = true;
+        }
+        UI_MenuSeparator();
+        if(UI_MenuSubmenuBegin(S("Tema")))
+        {
+            AppThemePreference current = app->settings.theme;
+            if(UI_MenuItem(S("Claro"), true, current == AppTheme_Light ? S("actual") : S("")))
             {
-                UI_TextColor(Theme_Muted)
-                {
-                    UI_Text(S("Sin documento activo###save_state"));
-                }
+                ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_SetTheme);
+                action->aux = (U32)AppTheme_Light;
+                chosen = true;
+            }
+            if(UI_MenuItem(S("Oscuro"), true, current == AppTheme_Dark ? S("actual") : S("")))
+            {
+                ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_SetTheme);
+                action->aux = (U32)AppTheme_Dark;
+                chosen = true;
+            }
+            if(UI_MenuItem(S("Auto"), true, current == AppTheme_Auto ? S("actual") : S("")))
+            {
+                ContadorUiAction *action = Contador_ActionPush(actions, ContadorAction_SetTheme);
+                action->aux = (U32)AppTheme_Auto;
+                chosen = true;
             }
         }
+        UI_MenuSubmenuEnd();
+        UI_MenuEnd();
+        if(chosen) UI_PopupRequestClose();
+    }
+
+    if(UI_MenuBeginAt(help_key, anchors[2]))
+    {
+        B8 chosen = false;
+        if(UI_MenuItem(S("Guía rápida"), true, S("")))
+        {
+            Contador_ActionPush(actions, ContadorAction_OpenGuide);
+            chosen = true;
+        }
+        if(UI_MenuItem(S("Cargar ejemplo"), true, S("")))
+        {
+            Contador_ActionPush(actions, ContadorAction_ShowExample);
+            chosen = true;
+        }
+        UI_MenuEnd();
+        if(chosen) UI_PopupRequestClose();
     }
 }
 
@@ -175,6 +250,7 @@ UiShell_Tabs(ContadorApp *app, ContadorActionQueue *actions)
 {
     U32 actions_before = actions->count;
     UI_TabStripOpt opt = UI_TabStripOptDefault();
+    opt.height = 36.0f;
     UI_Box *strip = UI_TabStripBegin(UI_KeyFromCString("###tab_strip"), opt, &app->tab_strip);
     {
         UI_Box *tabs = UI_TabStripScrollBegin(UI_KeyFromString(strip->key, S("###tabs_scroll")));
@@ -238,6 +314,32 @@ UiShell_Tabs(ContadorApp *app, ContadorActionQueue *actions)
         if(UI_SigClicked(Theme_ButtonGhost(S("Abrir...##tab_open"), false)))
         {
             Contador_ActionPush(actions, ContadorAction_OpenDialog);
+        }
+
+        // Compact breadcrumb on the right side of the tab strip; hidden on
+        // narrow windows so tabs keep their space.
+        F32 viewport_w = Rng2F32_Width(g_ui.viewport);
+        Doc *active_doc = Contador_ActiveDoc(app);
+        B8 show_crumbs = active_doc && viewport_w > 900.0f;
+        if(show_crumbs)
+        {
+            String8 crumbs = UiShell_Breadcrumb(g_ui.frame_arena, active_doc);
+            String8 crumbs_short = crumbs;
+            if(crumbs_short.len > 44)
+            {
+                crumbs_short = String8_Format(g_ui.frame_arena, "%.*s...", 41,
+                                              (char *)crumbs.data);
+            }
+            UI_SetNextPadding(UI_PaddingXY(8.0f, 0.0f));
+            UI_SetNextHoverText(crumbs);
+            UI_TextSize(12.0f)
+            {
+                UI_TextColor(Theme_Muted)
+                {
+                    UI_Text(String8_Format(g_ui.frame_arena, "%.*s###tabs_breadcrumb",
+                                           (int)crumbs_short.len, (char *)crumbs_short.data));
+                }
+            }
         }
     }
     UI_TabStripResult strip_result = UI_TabStripEnd();
@@ -440,13 +542,15 @@ UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions)
             UI_SetNextPad(0.0f);
             UI_SetNextGap(0.0f);
             UI_SetNextLayoutKind(UI_Layout_Column);
+            Vec2F32 menu_anchors[3] = {};
             UI_Box *shell = UI_BoxMake(0, S("###app_shell"));
             UI_Parent(shell)
             {
-                UiShell_Topbar(app, actions);
+                UiShell_MenuBar(app, menu_anchors);
                 UiShell_Tabs(app, actions);
                 UiShell_Body(app, actions);
             }
+            UiShell_MenuBarDropdowns(app, actions, menu_anchors);
         }
 
         // Toasts are built last so they stay readable above the modal dim layer.

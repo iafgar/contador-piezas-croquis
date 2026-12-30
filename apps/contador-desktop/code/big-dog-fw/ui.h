@@ -439,6 +439,9 @@ enum
 // Draw the focus ring whenever this box has focus, even if the focus came from
 // a mouse click (used by dropdown/select triggers to advertise keyboard nav).
 #define UI_BoxFlag_FocusRingOnClick        (1ull << 36)
+// Menu bar trigger: stays interactive while a menu-bar dropdown is open so
+// hovering/clicking another trigger switches the open menu (Windows style).
+#define UI_BoxFlag_MenuBarTrigger          (1ull << 37)
 
 #define UI_BoxFlag_Floating        (UI_BoxFlag_FloatingX|UI_BoxFlag_FloatingY)
 #define UI_BoxFlag_InternalScroll  (UI_BoxFlag_InternalScrollX|UI_BoxFlag_InternalScrollY)
@@ -858,6 +861,13 @@ typedef struct UI_State
     UI_Key next_submenu_key;
     B8 submenu_open; // a submenu panel is on the parent stack
     Vec2F32 menu_anchor;
+
+    //- menu bar dropdowns: which open popup belongs to a menu bar trigger.
+    //  While nonzero, *other* menu-bar triggers remain interactive and switch
+    //  the open dropdown on hover/click.
+    UI_Key menu_bar_popup_key;
+    UI_Key next_menu_bar_popup_key;
+    B8 menu_bar_popup_requested;
 
     //- keyboard/text events for this frame
     UI_Event *events;
@@ -1918,10 +1928,16 @@ UI_SignalFromBox(UI_Box *box)
 
     // while a dropdown is open, only it (and its trigger) may consume input;
     // after clicking outside, the rest of that click is swallowed too.
+    // Menu-bar triggers stay live while a menu-bar dropdown is open so
+    // hovering/clicking another menu switches the dropdown.
+    B32 menu_bar_trigger = (box->flags & UI_BoxFlag_MenuBarTrigger) != 0;
+    B32 menu_bar_switch_allowed = menu_bar_trigger &&
+                                  !UI_KeyMatch(ui->menu_bar_popup_key, UI_KeyZero());
     B32 blocked = ui->suppress_input ||
                   (ui->popup_open &&
                    ui->popup_depth == 0 &&
-                   !UI_KeyMatch(box->key, ui->open_popup_key));
+                   !UI_KeyMatch(box->key, ui->open_popup_key) &&
+                   !menu_bar_switch_allowed);
 
     if(over)
     {
@@ -3217,6 +3233,8 @@ UI_Begin(Font_Atlas *font_atlas, F32 default_font_size, Rng2F32 viewport, UI_Inp
     ui->focus_requested = false;
     ui->next_open_popup_key = ui->open_popup_key;
     ui->popup_key_requested = false;
+    ui->next_menu_bar_popup_key = ui->menu_bar_popup_key;
+    ui->menu_bar_popup_requested = false;
     ui->scroll_request_count = 0;
 
     if(input.focus_lost)
@@ -3384,6 +3402,14 @@ UI_End(void)
     if(ui->popup_key_requested)
     {
         ui->open_popup_key = ui->next_open_popup_key;
+        if(ui->menu_bar_popup_requested)
+        {
+            ui->menu_bar_popup_key = ui->next_menu_bar_popup_key;
+        }
+        else
+        {
+            ui->menu_bar_popup_key = UI_KeyZero();
+        }
         ui->open_submenu_key = UI_KeyZero();
         ui->next_submenu_key = UI_KeyZero();
         ui->popup_key_requested = false;
@@ -3416,6 +3442,11 @@ UI_End(void)
     {
         ui->open_popup_key = UI_KeyZero();
         ui->open_submenu_key = UI_KeyZero();
+    }
+
+    if(!UI_KeyMatch(ui->open_popup_key, ui->menu_bar_popup_key))
+    {
+        ui->menu_bar_popup_key = UI_KeyZero();
     }
 
     if(ui->input.left_released || !ui->input.left_down || ui->input.focus_lost)
@@ -6436,6 +6467,9 @@ UI_MenuOpen(UI_Key key, Vec2F32 at)
     ui->open_submenu_key = UI_KeyZero();
     ui->next_submenu_key = UI_KeyZero();
     ui->menu_anchor = at;
+    ui->menu_bar_popup_key = UI_KeyZero();
+    ui->next_menu_bar_popup_key = UI_KeyZero();
+    ui->menu_bar_popup_requested = false;
 }
 
 function void
@@ -6446,6 +6480,106 @@ UI_MenuClose(void)
     ui->open_popup_key = UI_KeyZero();
     ui->open_submenu_key = UI_KeyZero();
     ui->next_submenu_key = UI_KeyZero();
+    ui->menu_bar_popup_key = UI_KeyZero();
+    ui->next_menu_bar_popup_key = UI_KeyZero();
+    ui->menu_bar_popup_requested = false;
+}
+
+// Opens a menu-bar dropdown in the same frame (popup request is committed in
+// UI_End) and records that the popup belongs to the menu bar.
+function void
+UI_MenuBarRequestOpen(UI_Key key)
+{
+    UI_State *ui = &g_ui;
+
+    ui->next_open_popup_key = key;
+    ui->popup_key_requested = true;
+    ui->next_menu_bar_popup_key = key;
+    ui->menu_bar_popup_requested = true;
+}
+
+// Flat menu-bar trigger with Windows-like behavior: click opens/closes its
+// dropdown; while another menu-bar dropdown is open, hovering or clicking this
+// trigger switches to it. Writes the dropdown anchor (below the trigger) to
+// out_anchor. The caller then calls UI_MenuBeginAt(key, anchor) after building
+// all triggers so only the effective open menu is built, even when a hover in
+// this frame switched away from the previously open one.
+function void
+UI_MenuBarItem(UI_Key key, String8 label, B8 enabled, Vec2F32 *out_anchor)
+{
+    UI_State *ui = &g_ui;
+
+    UI_Key effective_before = ui->popup_key_requested ? ui->next_open_popup_key
+                                                      : ui->open_popup_key;
+    B8 is_open_before = (B8)UI_KeyMatch(effective_before, key);
+
+    UI_SetNextWidth(UI_TextContent(0.0f, 0.0f));
+    UI_SetNextHeight(UI_Px(24.0f, 0.0f));
+    UI_SetNextPadding(UI_InsetsMake(10.0f, 0.0f, 10.0f, 0.0f));
+    UI_SetNextCornerRadius(4.0f);
+    UI_SetNextTextSize(13.0f);
+    UI_SetNextTextColor(enabled ? Theme_Text : Theme_MenuDisabledText);
+
+    UI_BoxFlags flags = UI_BoxFlag_MenuBarTrigger |
+                        UI_BoxFlag_InternalDrawBackground |
+                        UI_BoxFlag_InternalDrawText |
+                        UI_BoxFlag_InternalTextCenter;
+    if(enabled)
+    {
+        flags |= UI_BoxFlag_Clickable;
+    }
+
+    UI_Box *box = UI_BoxMakeFromKey(flags, key);
+    box->string = String8_CloneZ(ui->frame_arena, label);
+
+    B8 hovered = (B8)box->hovered;
+    UI_Signal sig = UI_SignalFromBox(box);
+
+    B8 menu_bar_active = !UI_KeyMatch(ui->menu_bar_popup_key, UI_KeyZero());
+    B8 clicked = enabled && UI_SigClicked(sig);
+
+    if(clicked)
+    {
+        if(is_open_before)
+        {
+            UI_PopupRequestClose();
+        }
+        else
+        {
+            UI_MenuBarRequestOpen(key);
+        }
+    }
+    else
+    {
+        B8 switch_on_hover = enabled && menu_bar_active && hovered &&
+                             !is_open_before && !ui->suppress_input;
+        if(switch_on_hover)
+        {
+            UI_MenuBarRequestOpen(key);
+        }
+    }
+
+    UI_Key effective_after = ui->popup_key_requested ? ui->next_open_popup_key
+                                                     : ui->open_popup_key;
+    B8 is_open = (B8)UI_KeyMatch(effective_after, key);
+
+    Vec4F32 bg = Theme_Alpha(Theme_MenuItemBg, 0.0f);
+    if(is_open)
+    {
+        bg = Theme_MenuItemBg;
+        box->text_color = Theme_Text;
+    }
+    else if(hovered && enabled && !ui->suppress_input)
+    {
+        bg = Theme_Alpha(Theme_MenuItemBg, 0.60f);
+    }
+    box->background = UI_BackgroundColor(bg);
+
+    if(out_anchor)
+    {
+        out_anchor->x = box->rect.p0.x;
+        out_anchor->y = box->rect.p1.y + 2.0f;
+    }
 }
 
 // popup-layer panel without touching popup_depth (used by submenus, which are
@@ -6513,6 +6647,36 @@ UI_MenuBegin(UI_Key key)
 
     UI_Box *panel = UI_PopupBegin(key, ui->menu_anchor);
     panel->pref_size[Axis2_X] = UI_Px(UI_MENU_WIDTH, 1.0f);
+    panel->padding = UI_PaddingAll(UI_Em(0.25f));
+    ui->menu_panel = panel;
+
+    return true;
+}
+
+// Menu variant for a trigger built in this same frame (menu bar dropdowns):
+// honors the popup requested during this build and positions the dropdown at
+// the trigger anchor. Uses a separate panel key so the popup box does not
+// collide with the trigger box that shares the menu's open_popup_key.
+function B32
+UI_MenuBeginAt(UI_Key key, Vec2F32 anchor)
+{
+    UI_State *ui = &g_ui;
+
+    UI_Key effective_key = ui->popup_key_requested ? ui->next_open_popup_key
+                                                   : ui->open_popup_key;
+    if(!UI_KeyMatch(effective_key, key))
+    {
+        return false;
+    }
+
+    ui->menu_anchor = anchor;
+    ui->next_submenu_key = UI_KeyZero();
+
+    UI_Key panel_key = UI_KeyFromString(key, S("###menu_bar_panel"));
+    UI_Box *panel = UI_PopupBegin(panel_key, anchor);
+    // Same panel style as context menus, a bit wider for menu-bar items with
+    // shortcuts (e.g. "Cerrar pestaña" + "Ctrl+W").
+    panel->pref_size[Axis2_X] = UI_Px(UI_MENU_WIDTH + UI_Em(2.5f), 1.0f);
     panel->padding = UI_PaddingAll(UI_Em(0.25f));
     ui->menu_panel = panel;
 
@@ -6651,7 +6815,7 @@ UI_MenuSubmenuBegin(String8 label)
     UI_PopParent(); // leave the parent menu panel
 
     UI_Key sub_key = UI_KeyFromString(item->key, S("###subpanel"));
-    UI_MenuPanelMake(sub_key, V2(item->rect.p1.x - UI_Em(0.3f), item->rect.p0.y - UI_Em(0.2f)), UI_Em(7.5f));
+    UI_MenuPanelMake(sub_key, V2(item->rect.p1.x - UI_Em(0.3f), item->rect.p0.y - UI_Em(0.2f)), UI_Em(9.5f));
     ui->submenu_open = true;
 
     return true;
