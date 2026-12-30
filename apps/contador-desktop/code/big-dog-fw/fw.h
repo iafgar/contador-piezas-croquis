@@ -31,6 +31,10 @@
 #include "deps/stb/stb_image_write.h"
 #undef STB_IMAGE_WRITE_IMPLEMENTATION
 
+#define JSON_IMPLEMENTATION
+#include "deps/json.h"
+#undef JSON_IMPLEMENTATION
+
 #include "image.h"
 #include "audio.h"
 #include "font.h"

@@ -34,7 +34,8 @@ Argumentos: `run`, `/silent`, `/no-time`, `/no-cls`.
 ## 3. Dependencias
 
 - Compilación: las implementaciones de deps se incluyen desde `fw.h`
-  (`STB_IMAGE_IMPLEMENTATION`, `STB_IMAGE_WRITE_IMPLEMENTATION`). La excepción es
+  (`STB_IMAGE_IMPLEMENTATION`, `STB_IMAGE_WRITE_IMPLEMENTATION`,
+  `JSON_IMPLEMENTATION`). La excepción es
   FreeType: `build.bat` compila `deps/freetype/ft2_single.c` como TU C aparte en la
   misma invocación de `cl` (`/MP`) y lo linkea. Agregar una dep nueva es agregar su
   carpeta en `deps/`, incluir su implementación en `fw.h` y su header de módulo en el
@@ -49,6 +50,9 @@ Argumentos: `run`, `/silent`, `/no-time`, `/no-cls`.
 - Configuración: los defaults/límites/capacidades viven en `config.h` con la convención
   `APP_CONF_*_{MIN,MAX,DEFAULT,DEFAULT_CAP}`. La configuración efectiva es runtime
   (`AppConfig`, ver `HOST.md`).
+
+Deps propias: `deps/json.h` es un parser/DOM/writer JSON standalone
+(header-only, allocator custom); ver `JSON.md`.
 
 ## 4. Audio
 

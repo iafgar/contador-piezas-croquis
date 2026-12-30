@@ -11,6 +11,7 @@
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "advapi32.lib")
 
 #if TELE_ENABLE && TELE_TRACE_PLATFORM
 #define PLATFORM_TELE_PUSH(name) Tele_PushScope(name)
@@ -1652,6 +1653,39 @@ Platform_Path(char *buffer, USize cap, const char *relative)
     String8Buffer_PushCString(null, &result, g_platform_exe_dir);
     String8Buffer_PushCString(null, &result, relative);
     return buffer;
+}
+
+// Windows app theme preference (Settings > Personalization > Colors). Cached;
+// Platform_RefreshSystemTheme invalidates it when WM_SETTINGCHANGE arrives.
+global_var B8 g_platform_system_theme_valid = false;
+global_var B8 g_platform_system_prefers_dark = false;
+
+function B8
+Platform_SystemPrefersDark(void)
+{
+    if(!g_platform_system_theme_valid)
+    {
+        g_platform_system_theme_valid = true;
+        g_platform_system_prefers_dark = false;
+
+        DWORD apps_use_light = 1;
+        DWORD size = sizeof(apps_use_light);
+        LONG result = RegGetValueW(HKEY_CURRENT_USER,
+                                   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                                   L"AppsUseLightTheme",
+                                   RRF_RT_REG_DWORD, NULL, &apps_use_light, &size);
+        if(result == ERROR_SUCCESS)
+        {
+            g_platform_system_prefers_dark = (apps_use_light == 0);
+        }
+    }
+    return g_platform_system_prefers_dark;
+}
+
+function void
+Platform_RefreshSystemTheme(void)
+{
+    g_platform_system_theme_valid = false;
 }
 
 

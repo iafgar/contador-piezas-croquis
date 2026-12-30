@@ -8,6 +8,7 @@
 #include "app\images.h"
 #include "app\doc_file.h"
 #include "app\autosave.h"
+#include "app\settings.h"
 #include "app\app.h"
 #include "app\ui_modals.h"
 #include "app\ui_tree.h"
@@ -19,6 +20,8 @@
 static char g_config_font_path[MAX_PATH];
 static AppFontOption g_config_fonts[1];
 static F32 g_config_font_sizes[] = { 12.0f, 13.0f, 14.0f, 17.0f, 20.0f, 22.0f };
+static char g_config_path[MAX_PATH];
+static AppSettings g_app_settings;
 
 function AppConfig
 App_Config(void)
@@ -27,10 +30,25 @@ App_Config(void)
                   "..\\assets\\fonts\\JetBrainsMono-2.304\\fonts\\ttf\\JetBrainsMono-Regular.ttf");
     g_config_fonts[0].path = String8_FromCString(g_config_font_path);
 
+    Platform_Path(g_config_path, sizeof(g_config_path), SETTINGS_CONFIG_FILENAME);
+    Arena config_arena = Arena_Alloc(Mebibyte(1), 8);
+    Settings_Load(&g_app_settings, String8_FromCString(g_config_path), &config_arena);
+    Arena_Release(&config_arena);
+
+    B8 explicit_dark = (g_app_settings.theme == AppTheme_Dark);
+    B8 auto_dark = (g_app_settings.theme == AppTheme_Auto) && Platform_SystemPrefersDark();
+    B8 prefers_dark = explicit_dark || auto_dark;
+
+    ThemeMode initial_theme = ThemeMode_Light;
+    if(prefers_dark)
+    {
+        initial_theme = ThemeMode_Dark;
+    }
+
     AppConfig config = {};
     config.window_title = S("Contador de piezas");
     config.mode = HostMode_App;
-    config.theme = ThemeMode_Light;
+    config.theme = initial_theme;
     config.msaa_samples = 1;
     config.depth_stencil = HostToggle_Off;
     config.default_font_size = APP_CONF_FONT_SIZE_DEFAULT;
@@ -45,7 +63,18 @@ function B8
 App_Init(ErrorStatus *err)
 {
     (void)err;
-    Contador_Init();
+    Contador_Init(&g_app_settings);
+
+    if(g_app_settings.config_missing && !g_app_settings.config_malformed)
+    {
+        ErrorStatus save_err = {};
+        if(!Settings_Save(&g_app_settings, &save_err))
+        {
+            String8 msg = ErrorStatus_Message(&save_err);
+            Log_WriteF(LogLevel_Warn, "config: could not create '%s': %.*s",
+                       g_app_settings.path, (int)msg.len, (char *)msg.data);
+        }
+    }
     return true;
 }
 

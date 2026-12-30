@@ -553,6 +553,12 @@ Host_WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
             g_host.input_changed = true;
         }
     } break;
+    case WM_SETTINGCHANGE:
+    {
+        Platform_RefreshSystemTheme();
+        Host_RequestFrame();
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    } break;
     case WM_SIZE:
     {
         if(g_render.swap_chain && wparam != SIZE_MINIMIZED)

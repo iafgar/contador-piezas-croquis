@@ -7,6 +7,7 @@
 #include "model.h"
 #include "doc_file.h"
 #include "autosave.h"
+#include "settings.h"
 #include "images.h"
 
 #define CONTADOR_NO_DOC 0xFFFFFFFFu
@@ -420,6 +421,7 @@ Contador_ActionPushFront(ContadorActionQueue *queue, ContadorActionKind kind)
 
 typedef struct ContadorApp
 {
+    AppSettings settings;
     Doc *docs;
     U32 doc_count;
     U32 doc_cap;
@@ -1281,6 +1283,7 @@ Contador_CreateNewDoc(ContadorApp *app, String8 path, U64 now_ms)
     Model_Init(&doc.model, doc_arena);
     doc.path = String8_Clone(doc_arena, path);
     Autosave_Init(&doc.save);
+    Autosave_SetSettings(&doc.save, &app->settings.autosave);
     doc.ui.tool = Tool_Select;
 
     ErrorStatus err = {};
@@ -1342,6 +1345,7 @@ Contador_OpenDocument(ContadorApp *app, String8 path, U64 now_ms)
     Model_Init(&doc.model, doc_arena);
     doc.path = String8_Clone(doc_arena, path);
     Autosave_Init(&doc.save);
+    Autosave_SetSettings(&doc.save, &app->settings.autosave);
     doc.ui.tool = Tool_Select;
 
     if(!DocFile_Open(path, &doc.file, &doc.model, &err))
@@ -1369,6 +1373,21 @@ Contador_OpenDocument(ContadorApp *app, String8 path, U64 now_ms)
     return true;
 }
 
+function void
+Contador_OpenUnsavedDocConfirm(ContadorApp *app, Doc *doc, U64 now_ms)
+{
+    String8 name = Contador_PathBasename(doc->path);
+    if(name.len > 32) name.len = 32;
+    char text[CONTADOR_CONFIRM_TEXT_CAP];
+    String8Buffer buf = String8Buffer_Fixed(text, sizeof(text) - 1);
+    String8Buffer_PushV(null, &buf,
+                        "El documento '%.*s' tiene cambios sin guardar. Cerrar sin guardar?",
+                        (int)name.len, (char *)name.data);
+    Confirm_Open(&app->confirm, Confirm_CloseDocForce, doc->id,
+                 S("Cambios sin guardar"), String8{buf.data, buf.len},
+                 S("Cerrar sin guardar"), S("Cancelar"), now_ms);
+}
+
 function B8
 Contador_TryCloseDoc(ContadorApp *app, U32 index, U64 now_ms)
 {
@@ -1376,6 +1395,12 @@ Contador_TryCloseDoc(ContadorApp *app, U32 index, U64 now_ms)
     Doc *doc = &app->docs[index];
     if(Autosave_IsPending(&doc->save))
     {
+        if(!Autosave_AutoEnabled(&doc->save))
+        {
+            Contador_OpenUnsavedDocConfirm(app, doc, now_ms);
+            return false;
+        }
+
         ErrorStatus err = {};
         if(!Autosave_Flush(&doc->save, &doc->file, &doc->model, now_ms, &err))
         {
@@ -1403,7 +1428,7 @@ Contador_SwitchTab(ContadorApp *app, U32 index, U64 now_ms)
     if(app->active_doc != CONTADOR_NO_DOC && app->active_doc < app->doc_count)
     {
         Doc *outgoing = &app->docs[app->active_doc];
-        if(Autosave_IsPending(&outgoing->save))
+        if(Autosave_IsPending(&outgoing->save) && Autosave_AutoEnabled(&outgoing->save))
         {
             ErrorStatus err = {};
             if(!Autosave_Flush(&outgoing->save, &outgoing->file, &outgoing->model, now_ms, &err))
@@ -1490,7 +1515,7 @@ Contador_ExportActive(ContadorApp *app, U64 now_ms)
         return;
     }
 
-    if(Autosave_IsPending(&doc->save))
+    if(Autosave_IsPending(&doc->save) && Autosave_AutoEnabled(&doc->save))
     {
         ErrorStatus flush_err = {};
         if(!Autosave_Flush(&doc->save, &doc->file, &doc->model, now_ms, &flush_err))
@@ -2641,11 +2666,17 @@ Contador_OnCloseRequest(void)
     ErrorStatus first_err = {};
     U64 failed_doc_id = 0;
     B8 failed = false;
+    B8 has_unsaved_disabled = false;
 
     for(U32 i = 0; i < app->doc_count; i += 1)
     {
         Doc *doc = &app->docs[i];
         if(!Autosave_IsPending(&doc->save)) continue;
+        if(!Autosave_AutoEnabled(&doc->save))
+        {
+            has_unsaved_disabled = true;
+            continue;
+        }
         ErrorStatus err = {};
         if(!Autosave_Flush(&doc->save, &doc->file, &doc->model, now_ms, &err))
         {
@@ -2656,6 +2687,15 @@ Contador_OnCloseRequest(void)
                 failed_doc_id = doc->id;
             }
         }
+    }
+
+    if(has_unsaved_disabled)
+    {
+        Confirm_Open(&app->confirm, Confirm_CloseWindowForce, 0,
+                     S("Cambios sin guardar"),
+                     S("Hay documentos con cambios sin guardar. Cerrar la ventana de todos modos?"),
+                     S("Cerrar sin guardar"), S("Cancelar"), now_ms);
+        return false;
     }
 
     if(failed)
@@ -3305,6 +3345,7 @@ Contador_RunAutosave(ContadorApp *app, U64 now_ms, B8 focus_lost)
     for(U32 i = 0; i < app->doc_count; i += 1)
     {
         Doc *doc = &app->docs[i];
+        if(!Autosave_AutoEnabled(&doc->save)) continue;
         DocSaveState previous = doc->save.state;
         ErrorStatus err = {};
         B8 ok = focus_lost
@@ -3459,10 +3500,26 @@ Contador_HandleHotkeys(ContadorApp *app, ContadorUiAction *action)
     }
 }
 
+function ThemeMode
+Contador_ResolveThemePreference(AppThemePreference preference)
+{
+    if(preference == AppTheme_Dark) return ThemeMode_Dark;
+    if(preference == AppTheme_Auto && Platform_SystemPrefersDark()) return ThemeMode_Dark;
+    return ThemeMode_Light;
+}
+
 function void
-Contador_Init(void)
+Contador_Init(const AppSettings *settings)
 {
     g_capp = {};
+    if(settings)
+    {
+        g_capp.settings = *settings;
+    }
+    else
+    {
+        g_capp.settings = Settings_Default();
+    }
     g_capp.persist_arena = Arena_Alloc(Mebibyte(8), 8);
     g_capp.modal_arena = Arena_Alloc(0, 0);
     g_capp.inline_arena = Arena_Alloc(0, 0);
@@ -3476,6 +3533,13 @@ Contador_Build(U64 now_ms, B8 focus_lost)
 {
     ContadorApp *app = &g_capp;
     app->now_ms = now_ms;
+
+    ThemeMode resolved_theme = Contador_ResolveThemePreference(app->settings.theme);
+    if(g_theme_mode != resolved_theme)
+    {
+        Theme_SetMode(resolved_theme);
+    }
+
     Contador_ApplyPendingActions(app, now_ms);
     UI_ToastQueue_Prune(&app->toasts, now_ms);
 
@@ -3578,7 +3642,7 @@ Contador_Shutdown(void)
     for(U32 i = 0; i < app->doc_count; i += 1)
     {
         Doc *doc = &app->docs[i];
-        if(Autosave_IsPending(&doc->save))
+        if(Autosave_IsPending(&doc->save) && Autosave_AutoEnabled(&doc->save))
         {
             ErrorStatus ignored = {};
             Autosave_Flush(&doc->save, &doc->file, &doc->model, now_ms, &ignored);

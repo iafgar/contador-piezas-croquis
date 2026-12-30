@@ -1,3 +1,4 @@
+#include <string.h>
 #include "../code/big-dog-fw/base.h"
 #include "../code/big-dog-fw/platform.h"
 #include "../code/app/cbor.h"
@@ -10,6 +11,9 @@
 #include "../code/app/images.h"
 #include "../code/app/doc_file.h"
 #include "../code/app/autosave.h"
+#define JSON_IMPLEMENTATION
+#include "../code/big-dog-fw/deps/json.h"
+#include "../code/app/settings.h"
 
 static int g_checks = 0;
 static int g_failures = 0;
@@ -1486,6 +1490,39 @@ TestAutosave(Arena *arena)
         Check(Autosave_NextDeadlineMs(&s) == 0);
     }
 
+    // Runtime settings: custom debounce/interval/max dirty and disabled mode.
+    {
+        AutosaveState s = {};
+        Autosave_Init(&s);
+        AutosaveSettings cfg = {};
+        cfg.debounce_ms = 50;
+        cfg.interval_ms = 100;
+        cfg.max_dirty_ms = 200;
+        Autosave_SetSettings(&s, &cfg);
+        Check(Autosave_AutoEnabled(&s));
+
+        Autosave_MarkDirty(&s, 1000);
+        Check(s.next_save_ms == 1100);
+        Check(Autosave_NextDeadlineMs(&s) == 1100);
+        Check(!Autosave_CanWriteNow(&s, 1099));
+        Check(Autosave_CanWriteNow(&s, 1100));
+
+        cfg.disabled = true;
+        Autosave_SetSettings(&s, &cfg);
+        Check(!Autosave_AutoEnabled(&s));
+        Check(Autosave_NextDeadlineMs(&s) == 0);
+        Check(!Autosave_CanWriteNow(&s, 100000));
+
+        AutosaveState s_disabled = {};
+        Autosave_Init(&s_disabled);
+        Autosave_SetSettings(&s_disabled, &cfg);
+        Autosave_MarkDirty(&s_disabled, 1000);
+        Check(s_disabled.state == DocSaveState_Dirty);
+        Check(s_disabled.next_save_ms == 0);
+        Check(Autosave_NextDeadlineMs(&s_disabled) == 0);
+        Check(!Autosave_CanWriteNow(&s_disabled, 100000));
+    }
+
     // File-backed update, debounce, flush, manual save/compact and reopen.
     {
         DocModel model = {};
@@ -1667,6 +1704,55 @@ TestAutosave(Arena *arena)
         DocFile_Close(&rf_b);
     }
 
+    // Disabled autosave: Update/Flush never write; ManualSave still writes.
+    {
+        DocModel model = {};
+        Test_BuildSampleModel(arena, &model, false);
+        String8 path = Test_Path(arena, "autosave_disabled.cbor");
+        err = {};
+        Check(DocFile_WriteSnapshot(path, &model, &err));
+
+        DocModel live = {};
+        Model_Init(&live, arena);
+        DocFile file = {};
+        err = {};
+        Check(DocFile_Open(path, &file, &live, &err));
+
+        AutosaveState save = {};
+        Autosave_Init(&save);
+        AutosaveSettings cfg = {};
+        cfg.disabled = true;
+        Autosave_SetSettings(&save, &cfg);
+
+        Check(ModelStr512_Set(&live.proyecto.edificios[0].nombre, S("Auto off"), null));
+        Autosave_MarkDirty(&save, 1000);
+        Check(save.state == DocSaveState_Dirty && Autosave_IsPending(&save));
+        Check(save.next_save_ms == 0);
+
+        err = {};
+        Check(Autosave_Update(&save, &file, &live, 5000, &err));
+        Check(save.state == DocSaveState_Dirty && file.patch_count == 0);
+        Check(Autosave_Update(&save, &file, &live, 100000, &err));
+        Check(save.state == DocSaveState_Dirty && file.patch_count == 0);
+
+        err = {};
+        Check(Autosave_Flush(&save, &file, &live, 100000, &err));
+        Check(save.state == DocSaveState_Dirty && file.patch_count == 0);
+
+        err = {};
+        Check(Autosave_ManualSave(&save, &file, &live, 100100, &err));
+        Check(save.state == DocSaveState_Saved && ErrorStatus_IsNone(&err));
+        DocFile_Close(&file);
+
+        DocModel reopened = {};
+        Model_Init(&reopened, arena);
+        DocFile rf = {};
+        err = {};
+        Check(DocFile_Open(path, &rf, &reopened, &err));
+        Check(String8_Equal(ModelStr512_View(&reopened.proyecto.edificios[0].nombre), S("Auto off")));
+        DocFile_Close(&rf);
+    }
+
     // Autosave tick with automatic compaction threshold.
     {
         DocModel tiny = {};
@@ -1705,7 +1791,7 @@ TestAutosave(Arena *arena)
     {
         const char *files[] = {
             "autosave.cbor", "autosave_error.cbor", "autosave_a.cbor", "autosave_b.cbor",
-            "autosave_tiny.cbor",
+            "autosave_tiny.cbor", "autosave_disabled.cbor",
         };
         for(USize i = 0; i < ArrayCount(files); i += 1)
         {
@@ -1714,6 +1800,216 @@ TestAutosave(Arena *arena)
             Platform_FileDelete(p, &ignored);
         }
         RemoveDirectoryA("BUILD.out\\contador_test_tmp");
+    }
+
+    ArenaTemp_End(&mark);
+}
+
+function B8
+Test_TextContains(String8 text, const char *needle)
+{
+    USize needle_len = String8_CStringLength(needle);
+    if(needle_len == 0) return true;
+    if(needle_len > text.len) return false;
+    for(USize i = 0; i + needle_len <= text.len; i += 1)
+    {
+        B8 match = true;
+        for(USize j = 0; j < needle_len; j += 1)
+        {
+            if(text.data[i + j] != (U8)needle[j])
+            {
+                match = false;
+                break;
+            }
+        }
+        if(match) return true;
+    }
+    return false;
+}
+
+function B8
+Test_WriteText(String8 path, const char *text)
+{
+    ErrorStatus err = {};
+    USize len = String8_CStringLength(text);
+    return Platform_FileWriteAtomic(path, text, len, &err) && ErrorStatus_IsNone(&err);
+}
+
+function B8
+Test_ReadText(Arena *arena, String8 path, String8 *out)
+{
+    File file = {};
+    ErrorStatus err = {};
+    if(!Platform_FileLoad(arena, path, &file, &err)) return false;
+    out->data = file.content;
+    out->len = file.size;
+    return true;
+}
+
+function void
+TestSettings(Arena *arena)
+{
+    ArenaTemp mark = ArenaTemp_Begin(arena);
+    CreateDirectoryA("BUILD.out\\contador_test_tmp", NULL);
+
+    // Missing config -> defaults; saving creates a documented default file.
+    {
+        String8 path = Test_Path(arena, "config_missing.json");
+        ErrorStatus ignored = {};
+        Platform_FileDelete(path, &ignored);
+
+        AppSettings settings = {};
+        ArenaTemp scratch_mark = ArenaTemp_Begin(arena);
+        Settings_Load(&settings, path, arena);
+        ArenaTemp_End(&scratch_mark);
+        Check(settings.config_missing && !settings.config_malformed);
+        Check(settings.theme == AppTheme_Light);
+        Check(!settings.autosave.disabled);
+        Check(settings.autosave.debounce_ms == AUTOSAVE_DEBOUNCE_MS);
+        Check(settings.autosave.interval_ms == AUTOSAVE_INTERVAL_MS);
+        Check(settings.autosave.max_dirty_ms == AUTOSAVE_MAX_DIRTY_MS);
+        Check(strcmp(settings.path, "BUILD.out\\contador_test_tmp\\config_missing.json") == 0);
+
+        ErrorStatus err = {};
+        Check(Settings_Save(&settings, &err));
+        Check(ErrorStatus_IsNone(&err));
+        Check(!settings.config_missing && !settings.config_malformed);
+
+        ArenaTemp read_mark = ArenaTemp_Begin(arena);
+        String8 text = {};
+        Check(Test_ReadText(arena, path, &text));
+        Check(Test_TextContains(text, "\"theme\": \"light\""));
+        Check(Test_TextContains(text, "\"enabled\": true"));
+        Check(Test_TextContains(text, "\"debounce_ms\": 280"));
+        Check(Test_TextContains(text, "\"interval_ms\": 5000"));
+        Check(Test_TextContains(text, "\"max_dirty_ms\": 10000"));
+        ArenaTemp_End(&read_mark);
+
+        AppSettings reloaded = {};
+        Settings_Load(&reloaded, path, arena);
+        Check(!reloaded.config_missing && !reloaded.config_malformed);
+        Check(reloaded.theme == AppTheme_Light && reloaded.autosave.debounce_ms == 280);
+    }
+
+    // Valid config applies known fields; saving updates them and preserves
+    // unknown keys and their order.
+    {
+        String8 path = Test_Path(arena, "config_custom.json");
+        const char *initial =
+            "{\n"
+            "  \"unknown_top\": [1, 2],\n"
+            "  \"theme\": \"dark\",\n"
+            "  \"autosave\": {\n"
+            "    \"enabled\": false,\n"
+            "    \"debounce_ms\": 123,\n"
+            "    \"interval_ms\": 456,\n"
+            "    \"max_dirty_ms\": 789,\n"
+            "    \"unknown_auto\": \"keep\"\n"
+            "  }\n"
+            "}\n";
+        Check(Test_WriteText(path, initial));
+
+        AppSettings settings = {};
+        Settings_Load(&settings, path, arena);
+        Check(!settings.config_missing && !settings.config_malformed);
+        Check(settings.theme == AppTheme_Dark);
+        Check(settings.autosave.disabled);
+        Check(settings.autosave.debounce_ms == 123);
+        Check(settings.autosave.interval_ms == 456);
+        Check(settings.autosave.max_dirty_ms == 789);
+
+        settings.theme = AppTheme_Auto;
+        settings.autosave.disabled = false;
+        settings.autosave.debounce_ms = 321;
+        ErrorStatus err = {};
+        Check(Settings_Save(&settings, &err));
+        Check(ErrorStatus_IsNone(&err));
+
+        ArenaTemp read_mark = ArenaTemp_Begin(arena);
+        String8 text = {};
+        Check(Test_ReadText(arena, path, &text));
+        Check(Test_TextContains(text, "\"unknown_top\""));
+        Check(Test_TextContains(text, "\"unknown_auto\""));
+        Check(Test_TextContains(text, "\"theme\": \"auto\""));
+        Check(Test_TextContains(text, "\"enabled\": true"));
+        Check(Test_TextContains(text, "\"debounce_ms\": 321"));
+        Check(Test_TextContains(text, "\"interval_ms\": 456"));
+        Check(Test_TextContains(text, "\"max_dirty_ms\": 789"));
+        const U8 *a = (const U8 *)strstr((const char *)text.data, "unknown_top");
+        const U8 *b = (const U8 *)strstr((const char *)text.data, "\"theme\"");
+        const U8 *c = (const U8 *)strstr((const char *)text.data, "\"autosave\"");
+        Check(a && b && c && a < b && b < c);
+        ArenaTemp_End(&read_mark);
+
+        AppSettings reloaded = {};
+        Settings_Load(&reloaded, path, arena);
+        Check(!reloaded.config_malformed);
+        Check(reloaded.theme == AppTheme_Auto && !reloaded.autosave.disabled);
+        Check(reloaded.autosave.debounce_ms == 321);
+    }
+
+    // Invalid field values fall back individually without marking the file
+    // malformed.
+    {
+        String8 path = Test_Path(arena, "config_invalid.json");
+        const char *initial =
+            "{\n"
+            "  \"theme\": \"purple\",\n"
+            "  \"autosave\": {\n"
+            "    \"enabled\": \"yes\",\n"
+            "    \"debounce_ms\": 0,\n"
+            "    \"interval_ms\": 5000,\n"
+            "    \"max_dirty_ms\": 99999999\n"
+            "  },\n"
+            "  \"x\": 1\n"
+            "}\n";
+        Check(Test_WriteText(path, initial));
+
+        AppSettings settings = {};
+        Settings_Load(&settings, path, arena);
+        Check(!settings.config_missing && !settings.config_malformed);
+        Check(settings.theme == AppTheme_Light);
+        Check(settings.autosave.disabled == false);
+        Check(settings.autosave.debounce_ms == AUTOSAVE_DEBOUNCE_MS);
+        Check(settings.autosave.interval_ms == 5000);
+        Check(settings.autosave.max_dirty_ms == AUTOSAVE_MAX_DIRTY_MS);
+    }
+
+    // Malformed JSON uses defaults and is never overwritten.
+    {
+        String8 path = Test_Path(arena, "config_broken.json");
+        const char *broken = "{\"theme\": \"dark\",";
+        Check(Test_WriteText(path, broken));
+
+        AppSettings settings = {};
+        Settings_Load(&settings, path, arena);
+        Check(!settings.config_missing && settings.config_malformed);
+        Check(settings.theme == AppTheme_Light);
+
+        ErrorStatus err = {};
+        Check(!Settings_Save(&settings, &err));
+        Check(err.code == ErrorCode_Settings_Corrupt);
+
+        ArenaTemp read_mark = ArenaTemp_Begin(arena);
+        String8 text = {};
+        Check(Test_ReadText(arena, path, &text));
+        Check(text.len == String8_CStringLength(broken));
+        Check(strncmp((const char *)text.data, broken, text.len) == 0);
+        ArenaTemp_End(&read_mark);
+    }
+
+    // Clean up settings fixtures (TestAutosave removes the directory later).
+    {
+        const char *files[] = {
+            "config_missing.json", "config_custom.json",
+            "config_invalid.json", "config_broken.json",
+        };
+        for(USize i = 0; i < ArrayCount(files); i += 1)
+        {
+            String8 p = Test_Path(arena, files[i]);
+            ErrorStatus ignored = {};
+            Platform_FileDelete(p, &ignored);
+        }
     }
 
     ArenaTemp_End(&mark);
@@ -1728,6 +2024,7 @@ main(void)
     TestModel(&arena);
     TestImages(&arena);
     TestDocFile(&arena);
+    TestSettings(&arena);
     TestAutosave(&arena);
 
     Arena_Release(&arena);
