@@ -50,7 +50,7 @@ UiTray_Build(ContadorApp *app, ContadorActionQueue *actions)
         UI_Box *header = UI_BoxMake(0, S("###tray_header"));
         UI_Parent(header)
         {
-            Ui_HeaderText(String8_Format(g_ui.frame_arena, "Piezas (%u)", total), Theme_Text, 15.0f);
+            Ui_HeaderText(String8_Format(g_ui.frame_arena, "Piezas (%u)", total), Theme_Text, 14.0f);
             UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
             UI_SetNextPrefSize(Axis2_Y, UI_Px(1.0f, 0.0f));
             UI_SetNextPad(0.0f);
