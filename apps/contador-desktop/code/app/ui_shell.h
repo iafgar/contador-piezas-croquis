@@ -143,7 +143,7 @@ UiShell_MenuBar(ContadorApp *app, Vec2F32 *out_anchors)
 
 // Popups are built after the main tree (like the tree context menu) so the
 // pointer-owner occlusion pass (previous-frame paint order) sees them above
-// content instead of underneath boxes built later in the frame.
+// tabs/content instead of underneath boxes built later in the frame.
 function void
 UiShell_MenuBarDropdowns(ContadorApp *app, ContadorActionQueue *actions, const Vec2F32 *anchors)
 {
@@ -304,18 +304,6 @@ UiShell_Tabs(ContadorApp *app, ContadorActionQueue *actions)
         }
 
         UI_TabStripScrollEnd(tabs);
-
-        UI_SetNextHoverText(S("Nuevo documento (.cbor)"));
-        if(UI_SigClicked(Theme_ButtonGhost(S("+##tab_new"), false)))
-        {
-            Contador_ActionPush(actions, ContadorAction_NewDoc);
-        }
-
-        UI_SetNextHoverText(S("Abrir documento .cbor (Ctrl+O)"));
-        if(UI_SigClicked(Theme_ButtonGhost(S("Abrir...##tab_open"), false)))
-        {
-            Contador_ActionPush(actions, ContadorAction_OpenDialog);
-        }
 
         // Compact breadcrumb on the right side of the tab strip; hidden on
         // narrow windows so tabs keep their space.
@@ -548,6 +536,7 @@ UI_ShellBuild(ContadorApp *app, U64 now_ms, ContadorActionQueue *actions)
             UI_Parent(shell)
             {
                 UiShell_MenuBar(app, menu_anchors);
+                UiShell_Tabs(app, actions);
                 UiShell_Body(app, actions);
             }
             UiShell_MenuBarDropdowns(app, actions, menu_anchors);
