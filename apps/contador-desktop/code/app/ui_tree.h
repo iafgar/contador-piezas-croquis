@@ -180,6 +180,7 @@ UiTree_Sidebar(ContadorApp *app, ContadorActionQueue *actions)
     UI_SetNextLayoutKind(UI_Layout_Column);
     UI_SetNextBg(Theme_Panel);
     UI_SetNextBorderColor(Theme_Line);
+    UI_SetNextBorders(UI_InsetsMake(0.0f, 0.0f, 1.0f, 0.0f));
 
     UI_Box *sidebar = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
                                  S("###sidebar"));

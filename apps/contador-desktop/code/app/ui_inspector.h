@@ -349,6 +349,7 @@ UiInspector_Build(ContadorApp *app, ContadorActionQueue *actions)
     UI_SetNextLayoutKind(UI_Layout_Column);
     UI_SetNextBg(Theme_Panel);
     UI_SetNextBorderColor(Theme_Line);
+    UI_SetNextBorders(UI_InsetsMake(1.0f, 0.0f, 0.0f, 0.0f));
     UI_Box *inspector = UI_BoxMake(UI_BoxFlag_DrawBackground | UI_BoxFlag_DrawBorder | UI_BoxFlag_Clip,
                                    S("###inspector"));
     UI_Parent(inspector)

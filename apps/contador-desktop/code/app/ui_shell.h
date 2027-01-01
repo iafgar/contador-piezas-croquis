@@ -252,6 +252,7 @@ UiShell_Tabs(ContadorApp *app, ContadorActionQueue *actions)
     U32 actions_before = actions->count;
     UI_TabStripOpt opt = UI_TabStripOptDefault();
     opt.height = 36.0f;
+    UI_SetNextBorders(UI_InsetsMake(0.0f, 0.0f, 0.0f, 1.0f));
     UI_Box *strip = UI_TabStripBegin(UI_KeyFromCString("###tab_strip"), opt, &app->tab_strip);
     {
         UI_Box *tabs = UI_TabStripScrollBegin(UI_KeyFromString(strip->key, S("###tabs_scroll")));
