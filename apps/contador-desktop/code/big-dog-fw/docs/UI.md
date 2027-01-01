@@ -381,7 +381,10 @@ Las capas se pintan completas en orden: `root`, `popup_root`, `tooltip_root`.
   mods, o `Text` con codepoint), up to `UI_MAX_EVENTS` (256). Se marcan como consumidos
   en `event_eaten[]`; `key_events_eaten` y `accept_eaten` avisan que un widget ya los usó.
 - `time`, `dt`, `focus_lost` (si se pierde foco, se limpian `focus_key`,
-  `accessibility_mode` y `active_key`).
+  `accessibility_mode`, `active_key`, el modo menú por teclado, la selección pendiente y el
+  candidato de tap de Alt).
+- `alt_down`, `alt_pressed` y `alt_released` reflejan el estado de Alt (incluido el tap
+  limpio que alterna el modo menú por teclado; Ctrl+Alt/AltGr no cuenta como tap).
 - `UI_WantsKeyboard()` refleja solo el foco confirmado al inicio del frame (un `TextInput`
   enfocado), así que es determinista sin depender del orden de build. Los widgets que
   necesitan evitar doble consumo de un evento miran `event_eaten[]`.
@@ -419,6 +422,11 @@ transparente. `UI_WantsKeyboard()` indica si la UI ya consumió teclado o hay un
   para dibujar el anillo por teclado; Enter/space sobre un focusable no-TextInput emite
   `Pressed | Clicked` solo en ese modo. Los botones `-`/`+` del canvas devuelven el foco al
   viewport al activarse (por mouse o teclado).
+- Con un popup/menú abierto (`open_popup_key != 0`) o en modo menú por teclado
+  (`menu_kb_mode`), `UI_FocusUpdate` no navega foco a controles de fondo y el anillo de
+  foco se suprime fuera de la capa de popups (salvo en los triggers del menu bar). Al
+  cerrar un menú por teclado se restaura el foco al trigger y se mantiene
+  `accessibility_mode`; al cerrar por click de mouse no se fuerza foco ni anillo.
 
 ### Señales (`UI_Signal`)
 
@@ -559,15 +567,42 @@ al `frame_arena` en cada build, por lo que `UI_Draw` no depende del buffer de ed
 
 ### Menu bar
 
-- `UI_MenuBarItem(key, label, enabled, &anchor)` construye un trigger plano de
-  barra de menús. Click abre/cierra su dropdown; con un dropdown de menu bar
-  abierto, hover/click sobre otro trigger cambia el menú abierto (estilo
-  Windows). `anchor` recibe la posición debajo del trigger.
+- `UI_MenuBarItem(key, label, enabled, mnemonic, &anchor)` construye un trigger plano de
+  barra de menús. `mnemonic` es una letra ASCII (p. ej. `'A'`, `'V'`, `'Y'`): se guarda el
+  índice de la primera aparición en `label` y el trigger es `Focusable` (entra en el orden
+  de Tab) cuando está habilitado. Click abre/cierra su dropdown; con un dropdown de menu
+  bar abierto, hover/click sobre otro trigger cambia el menú abierto (estilo Windows).
+  `anchor` recibe la posición debajo del trigger.
+- La letra mnemónica se subraya (línea de 1 px bajo el glifo) solo mientras Alt está
+  presionado, en modo menú por teclado (`menu_kb_mode`) o en `accessibility_mode`; con
+  mouse normal no se dibuja. El trigger enfocado/abierto se resalta con un tinte de
+  `Theme_Accent` (alfa 0.14); los ítems de menú usan fondo transparente por defecto y
+  tinte de `Theme_Accent` al estar hover/seleccionados (alfa 0.14/0.24).
+- `UI_MenuBarEnd()` se llama después de construir todos los triggers y antes de los
+  dropdowns. Procesa los eventos del frame y el estado de teclado: Alt+mnemónico, tap
+  limpio de Alt, `F10`, navegación de triggers con Izquierda/Derecha (wrap), Apertura con
+  Abajo/Enter/Espacio, `Esc` para salir del modo y `Tab`/`Tab`+Shift para cerrar y devolver
+  el foco al trigger. También resuelve la navegación del dropdown abierto (Arriba/Abajo,
+  Home/End, Enter/Espacio, Izquierda/Derecha para submenús/menú anterior, `Esc` por
+  niveles, Tab) usando el registro del frame anterior (`menu_entries_prev`), saltando
+  separadores y ítems deshabilitados. Enter/Espacio activa el ítem seleccionado por el
+  mismo camino que el click (`true` al caller, que encola la acción y pide cerrar); si el
+  ítem tiene submenú, Enter/Espacio lo abre igual que Derecha y selecciona su primer ítem
+  habilitado.
 - `UI_MenuBeginAt(key, anchor)` es como `UI_MenuBegin(key)` pero contempla el
-  popup pedido en el mismo frame (para abrir en el frame del click/hover),
+  popup pedido en el mismo frame (para abrir en el frame del click/hover/Alt+letra),
   posiciona el panel en `anchor` y usa una key de panel separada de la key del
   trigger. Se usa con `UI_MenuItem`/`UI_MenuSeparator`/submenús como cualquier
-  menú contextual.
+  menú contextual. `UI_MenuItem` y `UI_MenuSubmenuBegin` registran sus entradas solo
+  cuando el dropdown pertenece al menu bar; el menú contextual del árbol conserva su
+  comportamiento de mouse/Esc.
+- Teclas del menu bar: `Alt+A`/`Alt+V`/`Alt+Y` abre/cierra o cambia de menú (sin Ctrl:
+  Ctrl+Alt/AltGr no dispara nada); `tap Alt` o `F10` (sin Ctrl; `Ctrl+F10` es la captura
+  de telemetría) entra/sale del modo menú; con un menú abierto el hover del mouse no pisa
+  la selección de teclado y mover el mouse o hacer click sale del modo teclado. Los
+  cambios de estado hechos en `UI_MenuBarEnd`/`UI_End` piden un frame extra (`request_extra_frame`)
+  para que el loop event-driven repinte el subrayado, el foco y el cierre sin depender de
+  otro input.
 - Los triggers se construyen en la barra; los dropdowns se construyen **después**
   del árbol principal (igual que `UiTree_BuildContextMenu`), porque el
   `UI_PointerOwnerResolve` del frame siguiente usa el orden de build como orden

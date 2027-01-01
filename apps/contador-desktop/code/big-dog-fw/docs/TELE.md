@@ -168,6 +168,8 @@ const char *path = Tele_GetLastCapturePath();
 ```
 
 - Durante `frames` frames consecutivos acumula `cap_*` por entry y los tiempos de frame.
+  En la app, la captura se dispara con `Ctrl+F10` (en `fw_host.h`; `F10` queda libre para
+  el modo menú de la barra).
 - Al completarse escribe `<directorio_del_ejecutable>\telemetry\capture_YYYYMMDD_HHMMSS_mmm.csv`
   (se crea el directorio `telemetry` si no existe).
 - Cabecera con resumen (`frames`, `avg_ms`, `median_ms`, `p99_ms`, `low1_ms`,

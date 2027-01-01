@@ -364,6 +364,28 @@ Host_SetMouseState(int button, bool is_down)
     g_host.input.mouse_down[button] = is_down;
 }
 
+// Keys delivered through WM_SYS* that belong to Windows/DefWindowProc instead
+// of the app (Alt+F4 closes, Alt+Tab switches, Alt+Esc/Alt+Space system menu...).
+function B8
+Host_IsSystemAltComboKey(UINT key)
+{
+    B8 is_system = key == VK_F4 ||
+                   key == VK_SPACE ||
+                   key == VK_TAB ||
+                   key == VK_ESCAPE ||
+                   key == VK_SNAPSHOT ||
+                   key == VK_F6;
+    return is_system;
+}
+
+function B8
+Host_IsAltLetterOrDigit(UINT key)
+{
+    B8 is_letter = key >= 'A' && key <= 'Z';
+    B8 is_digit = key >= '0' && key <= '9';
+    return (B8)(is_letter || is_digit);
+}
+
 function void Host_RenderFrame(B8 continuous_frame, B8 sync_present);
 
 function LRESULT CALLBACK
@@ -428,7 +450,10 @@ Host_WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         // `pressed[]` still only fires on the first press.
         Host_SetKeyState(key, true);
 
-        if(key == VK_F10 && !(lparam & (1LL << 30)))
+        B8 ctrl_down = ((GetKeyState(VK_CONTROL) & 0x8000) != 0) ||
+                       g_host.input.down[VK_CONTROL];
+        B8 telemetry_combo = key == VK_F10 && ctrl_down && !(lparam & (1LL << 30));
+        if(telemetry_combo)
         {
             Tele_CaptureRequest(TELE_CAPTURE_MAX_FRAMES);
         }
@@ -443,6 +468,69 @@ Host_WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     case WM_KEYUP:
     {
         Host_SetKeyState((UINT)wparam, false);
+    } break;
+    case WM_SYSKEYDOWN:
+    {
+        UINT key = (UINT)wparam;
+
+        Host_SetKeyState(key, true);
+
+        B8 alt_key = (B8)(key == VK_MENU);
+        if(!alt_key)
+        {
+            UI_Mods mods = Host_CurrentMods();
+            B8 alt_held = ((mods & UI_Mod_Alt) != 0) || ((lparam & (1LL << 29)) != 0);
+            B8 ctrl_held = (mods & UI_Mod_Ctrl) != 0;
+            B8 system_combo = (B8)(alt_held && Host_IsSystemAltComboKey(key));
+            if(system_combo)
+            {
+                LRESULT result = DefWindowProcW(hwnd, msg, wparam, lparam);
+                // Menu/window switching can swallow the matching key-up; drop
+                // the tracked state so a key doesn't stay stuck down.
+                Host_SetKeyState(key, false);
+                Host_RequestFrame();
+                return result;
+            }
+
+            B8 alt_letter = (B8)(alt_held && Host_IsAltLetterOrDigit(key));
+            B8 altgr_combo = (B8)(alt_letter && ctrl_held);
+            if(altgr_combo)
+            {
+                // Ctrl+Alt is AltGr on Spanish/LatAm layouts: the character
+                // still arrives through WM_CHAR; keep it away from menus.
+            }
+            else
+            {
+                UI_Event event = {};
+                event.kind = UI_EventKind_Key;
+                event.key = key;
+                event.mods = mods;
+                if(alt_letter)
+                {
+                    event.mods |= UI_Mod_Alt;
+                }
+                event.repeated = (lparam & (1LL << 30)) != 0;
+                Host_PushEvent(event);
+            }
+        }
+    } break;
+    case WM_SYSKEYUP:
+    {
+        UINT key = (UINT)wparam;
+        Host_SetKeyState(key, false);
+
+        if(Host_IsSystemAltComboKey(key))
+        {
+            LRESULT result = DefWindowProcW(hwnd, msg, wparam, lparam);
+            Host_RequestFrame();
+            return result;
+        }
+    } break;
+    case WM_SYSCHAR:
+    {
+        // Alt+letter shouldn't beep or become text; regular WM_CHAR (AltGr
+        // included) keeps feeding UI_EventKind_Text.
+        return 0;
     } break;
     case WM_CHAR:
     {
@@ -845,14 +933,27 @@ Host_RenderFrame(B8 continuous_frame, B8 sync_present)
     ui_input.middle_pressed = g_host.input.mouse_pressed[2];
     ui_input.wheel = g_host.input.wheel;
 
-    ui_input.tab_pressed = g_host.input.pressed[VK_TAB];
-    ui_input.nav_prev_pressed = g_host.input.pressed[VK_LEFT] ||
-                                g_host.input.pressed[VK_UP] ||
-                                (g_host.input.pressed[VK_TAB] && g_host.input.down[VK_SHIFT]);
-    ui_input.nav_next_pressed = g_host.input.pressed[VK_RIGHT] || g_host.input.pressed[VK_DOWN];
-    ui_input.accept_pressed = g_host.input.pressed[VK_RETURN] || g_host.input.pressed[VK_SPACE];
-    ui_input.cancel_pressed = g_host.input.pressed[VK_ESCAPE];
+    B8 alt_held = g_host.input.down[VK_MENU];
+    B8 ctrl_held = ((GetKeyState(VK_CONTROL) & 0x8000) != 0) ||
+                   g_host.input.down[VK_CONTROL];
+    ui_input.tab_pressed = g_host.input.pressed[VK_TAB] && !alt_held;
+    ui_input.nav_prev_pressed = (g_host.input.pressed[VK_LEFT] ||
+                                 g_host.input.pressed[VK_UP] ||
+                                 (g_host.input.pressed[VK_TAB] && g_host.input.down[VK_SHIFT])) &&
+                                !alt_held;
+    ui_input.nav_next_pressed = (g_host.input.pressed[VK_RIGHT] ||
+                                 g_host.input.pressed[VK_DOWN]) &&
+                                !alt_held;
+    ui_input.accept_pressed = (g_host.input.pressed[VK_RETURN] ||
+                               g_host.input.pressed[VK_SPACE]) &&
+                              !alt_held;
+    ui_input.cancel_pressed = g_host.input.pressed[VK_ESCAPE] && !alt_held;
     ui_input.shift_down = (GetKeyState(VK_SHIFT) & 0x8000) != 0 || g_host.input.down[VK_SHIFT];
+    ui_input.alt_down = alt_held;
+    // Ctrl+Alt is AltGr on Spanish/LatAm layouts: it must not count as a clean
+    // Alt tap even if the Alt key itself arrived as VK_MENU.
+    ui_input.alt_pressed = g_host.input.pressed[VK_MENU] && !ctrl_held;
+    ui_input.alt_released = g_host.input.released[VK_MENU];
 
     ui_input.events = g_host.input_events;
     ui_input.event_count = g_host.input_event_count;

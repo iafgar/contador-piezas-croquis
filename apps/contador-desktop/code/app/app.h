@@ -3379,6 +3379,10 @@ function void
 Contador_HandleHotkeys(ContadorApp *app, ContadorUiAction *action)
 {
     if(UI_WantsKeyboard()) return;
+    if(g_ui.menu_kb_mode) return;
+    UI_Box *focus_box = UI_BoxFromKey(g_ui.focus_key);
+    B8 menu_trigger_focused = focus_box && (focus_box->flags & UI_BoxFlag_MenuBarTrigger) != 0;
+    if(menu_trigger_focused) return;
     UI_Input *in = &g_ui.input;
     Doc *doc = Contador_ActiveDoc(app);
     for(U32 i = 0; i < in->event_count; i += 1)

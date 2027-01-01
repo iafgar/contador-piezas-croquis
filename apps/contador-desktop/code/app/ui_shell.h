@@ -82,9 +82,10 @@ UiShell_MenuBar(ContadorApp *app, Vec2F32 *out_anchors)
         UI_Key view_key = UI_KeyFromCString("###menu_view");
         UI_Key help_key = UI_KeyFromCString("###menu_help");
 
-        UI_MenuBarItem(file_key, S("Archivo"), true, &out_anchors[0]);
-        UI_MenuBarItem(view_key, S("Ver"), true, &out_anchors[1]);
-        UI_MenuBarItem(help_key, S("Ayuda"), true, &out_anchors[2]);
+        UI_MenuBarItem(file_key, S("Archivo"), true, 'A', &out_anchors[0]);
+        UI_MenuBarItem(view_key, S("Ver"), true, 'V', &out_anchors[1]);
+        UI_MenuBarItem(help_key, S("Ayuda"), true, 'Y', &out_anchors[2]);
+        UI_MenuBarEnd();
 
         // Push save status to the right.
         UI_SetNextPrefSize(Axis2_X, UI_Fill(1.0f, 1.0f));
